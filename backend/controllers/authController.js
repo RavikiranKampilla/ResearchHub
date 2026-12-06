@@ -1,0 +1,898 @@
+const User = require("../models/User");
+const bcrypt = require("bcryptjs");
+const generateToken = require("../utils/generateToken");
+const mongoose = require("mongoose");
+const crypto = require("crypto");
+const nodemailer = require("nodemailer");
+const { Readable } = require("stream");
+const { pipeline } = require("stream/promises");
+const { getGridFS } = require("../config/gridfs");
+const { getAuth } = require("firebase-admin/auth");
+require("../config/firebaseAdmin");
+
+// Email OTP helpers
+const OTP_EXPIRY_MS = 5 * 60 * 1000;
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+const emailSettingsAvailable = () =>
+    ["EMAIL_HOST", "EMAIL_PORT", "EMAIL_USER", "EMAIL_PASS", "EMAIL_FROM"]
+        .every(key => Boolean(process.env[key]));
+
+const hashOtp = (otp) => {
+    if (!process.env.JWT_SECRET) throw new Error("JWT_SECRET is required to secure verification codes.");
+    return crypto.createHmac("sha256", process.env.JWT_SECRET).update(otp).digest("hex");
+};
+
+const matchesOtp = (otp, storedHash) => {
+    if (!storedHash) return false;
+    const expected = Buffer.from(storedHash, "hex");
+    const actual = Buffer.from(hashOtp(otp), "hex");
+    return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+};
+
+const clearOtp = (user, purpose) => {
+    user[`${purpose}OtpHash`] = undefined;
+    user[`${purpose}OtpExpiresAt`] = undefined;
+    user[`${purpose}OtpAttempts`] = 0;
+    user[`${purpose}OtpLastSentAt`] = undefined;
+};
+
+const escapeHtml = (value) => String(value || "").replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    "\"": "&quot;",
+    "'": "&#39;"
+})[character]);
+
+const sendOtpEmail = async (user, otp, purpose) => {
+    const { EMAIL_HOST, EMAIL_PORT, EMAIL_USER, EMAIL_PASS, EMAIL_FROM } = process.env;
+    if (!emailSettingsAvailable()) {
+        const error = new Error("Email service is not configured.");
+        error.code = "EMAIL_NOT_CONFIGURED";
+        throw error;
+    }
+
+    const transporter = nodemailer.createTransport({
+        host: EMAIL_HOST,
+        port: Number(EMAIL_PORT),
+        secure: Number(EMAIL_PORT) === 465,
+        requireTLS: Number(EMAIL_PORT) === 587,
+        auth: { user: EMAIL_USER, pass: EMAIL_PASS },
+    });
+
+    const action = purpose === "registration"
+        ? "verify your email address"
+        : purpose === "reset"
+            ? "reset your ResearchHub password"
+            : "complete your ResearchHub sign-in";
+    const safeName = escapeHtml(user.name || "Researcher");
+
+    await transporter.sendMail({
+        from: EMAIL_FROM,
+        to: user.email,
+        subject: "Your ResearchHub verification code",
+        text: `Hello ${user.name || "Researcher"}, use ${otp} to ${action}. It expires in 5 minutes. If you did not request this, you can ignore this email.`,
+        html: `<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;padding:24px;color:#202033"><h2>ResearchHub verification</h2><p>Hello ${safeName},</p><p>Use this code to ${action}:</p><div style="font-size:32px;font-weight:700;letter-spacing:8px;padding:18px;background:#f3f0ff;border-radius:12px;text-align:center;color:#6636d9">${otp}</div><p>This code expires in 5 minutes. If you did not request it, you can ignore this email.</p><p style="color:#666;font-size:12px">Never share this code with anyone.</p></div>`,
+    });
+};
+
+const issueOtp = async (user, purpose) => {
+    const otp = crypto.randomInt(100000, 1000000).toString();
+    user[`${purpose}OtpHash`] = hashOtp(otp);
+    user[`${purpose}OtpExpiresAt`] = new Date(Date.now() + OTP_EXPIRY_MS);
+    user[`${purpose}OtpAttempts`] = 0;
+    user[`${purpose}OtpLastSentAt`] = new Date();
+    await user.save();
+    try {
+        await sendOtpEmail(user, otp, purpose);
+    } catch (error) {
+        clearOtp(user, purpose);
+        await user.save();
+        throw error;
+    }
+};
+
+const serializeAuthUser = (user) => ({
+    id: user._id,
+    name: user.name,
+    email: user.email,
+    institution: user.institution || "",
+    role: user.role
+});
+
+const registerUser = async (req, res) => {
+    try {
+        const { name, email, password, institution, role } = req.body;
+
+        if (![name, email, password, institution].every(value => typeof value === "string" && value.trim())) {
+            return res.status(400).json({ message: "Please fill in all required fields." });
+        }
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+            return res.status(400).json({ message: "Enter a valid email address." });
+        }
+        if (password.length < 8 || Buffer.byteLength(password, "utf8") > 72) {
+            return res.status(400).json({ message: "Password must be between 8 and 72 bytes." });
+        }
+        if (!emailSettingsAvailable()) {
+            return res.status(503).json({ message: "Email delivery is not configured. Add the required SMTP settings to backend/.env." });
+        }
+        if (name.trim().length > 100 || institution.trim().length > 200) {
+            return res.status(400).json({ message: "Name or institution is too long." });
+        }
+
+        const roleMap = { researcher: "researcher", "team leader": "teamLeader", teamleader: "teamLeader", professor: "professor" };
+        const normalizedRole = roleMap[String(role || "").trim().toLowerCase()];
+        if (!normalizedRole) return res.status(400).json({ message: "Please select a valid registration role." });
+
+        const normalizedEmail = String(email).toLowerCase().trim();
+        const existingUser = await User.findOne({ email: normalizedEmail }).select("+registrationOtpLastSentAt");
+        if (existingUser?.isEmailVerified) return res.status(409).json({ message: "Email is already registered." });
+        if (existingUser?.registrationOtpLastSentAt && Date.now() - existingUser.registrationOtpLastSentAt.getTime() < OTP_RESEND_COOLDOWN_MS) {
+            return res.status(429).json({ message: "Please wait before requesting another verification code." });
+        }
+
+        const user = existingUser || new User({
+            name: name.trim(),
+            email: normalizedEmail,
+            password: await bcrypt.hash(password, 12),
+            institution: institution.trim(),
+            role: normalizedRole,
+            isEmailVerified: false
+        });
+        try {
+            await issueOtp(user, "registration");
+        } catch (error) {
+            if (!existingUser) await User.deleteOne({ _id: user._id });
+            throw error;
+        }
+        return res.status(202).json({ requiresOtp: true, email: normalizedEmail, message: "A verification code has been sent to your email address." });
+    } catch (error) {
+        if (error.code === 11000) return res.status(409).json({ message: "Email is already registered." });
+        console.error("Registration failed:", error.code || error.name);
+        return res.status(error.code === "EMAIL_NOT_CONFIGURED" ? 503 : 500).json({
+            message: error.code === "EMAIL_NOT_CONFIGURED"
+                ? "Email delivery is not configured. Add the required SMTP settings to backend/.env."
+                : "Unable to start registration. Please try again."
+        });
+    }
+};
+
+const loginUser = async (req, res) => {
+    try {
+        const { email, password } = req.body;
+        if (!email || !password) {
+            return res.status(400).json({ message: "Email and password are required" });
+        }
+
+        const user = await User.findOne({ email: String(email).toLowerCase().trim() }).select("+password +loginOtpLastSentAt");
+        if (!user || !user.password) {
+            return res.status(401).json({ message: "Invalid email or password" });
+        }
+        if (!user.isActive) {
+            return res.status(403).json({ message: "Your account is inactive" });
+        }
+
+        const isMatch = await bcrypt.compare(password, user.password);
+        if (!isMatch) {
+            return res.status(401).json({ message: "Invalid email or password" });
+        }
+
+        if (user.loginOtpLastSentAt && Date.now() - user.loginOtpLastSentAt.getTime() < OTP_RESEND_COOLDOWN_MS) {
+            return res.status(429).json({ message: "Please wait before requesting another verification code." });
+        }
+        await issueOtp(user, "login");
+        return res.json({
+            requiresOtp: true,
+            email: user.email,
+            message: "A verification code has been sent to your email address."
+        });
+    } catch (error) {
+        console.error("Login OTP failed:", error.code || error.name);
+        return res.status(error.code === "EMAIL_NOT_CONFIGURED" ? 503 : 500).json({
+            message: error.code === "EMAIL_NOT_CONFIGURED"
+                ? "Email delivery is not configured. Add the required SMTP settings to backend/.env."
+                : "Unable to send the login verification code."
+        });
+    }
+};
+
+// Verify the email OTP and only then issue the normal JWT.
+const verifyLoginOtp = async (req, res) => {
+    try {
+        const email = String(req.body.email || "").toLowerCase().trim();
+        const otp = String(req.body.otp || "").trim();
+        if (!email || !/^\d{6}$/.test(otp)) {
+            return res.status(400).json({ message: "A valid email and 6-digit code are required." });
+        }
+
+        const user = await User.findOne({ email }).select("+loginOtpHash +loginOtpExpiresAt +loginOtpAttempts +tokenVersion");
+        if (!user || !user.isActive || !user.loginOtpHash) {
+            return res.status(400).json({ message: "Your verification code is invalid or has expired. Please sign in again." });
+        }
+        if (!user.loginOtpExpiresAt || user.loginOtpExpiresAt.getTime() < Date.now()) {
+            user.loginOtpHash = undefined;
+            user.loginOtpExpiresAt = undefined;
+            user.loginOtpAttempts = 0;
+            await user.save();
+            return res.status(400).json({ message: "Your verification code has expired. Please sign in again." });
+        }
+        if ((user.loginOtpAttempts || 0) >= OTP_MAX_ATTEMPTS) {
+            return res.status(429).json({ message: "Too many incorrect attempts. Request a new verification code." });
+        }
+
+        if (!matchesOtp(otp, user.loginOtpHash)) {
+            user.loginOtpAttempts = (user.loginOtpAttempts || 0) + 1;
+            await user.save();
+            return res.status(400).json({ message: "Incorrect verification code." });
+        }
+
+        clearOtp(user, "login");
+        user.isEmailVerified = true;
+        await user.save();
+
+        return res.json({
+            message: "Login successful",
+            token: generateToken(user._id, user.tokenVersion),
+            user: serializeAuthUser(user)
+        });
+    } catch (error) {
+        console.error("Verify login OTP failed:", error.code || error.name);
+        return res.status(500).json({ message: "Unable to verify login code." });
+    }
+};
+
+// Resend a login OTP with a server-enforced cooldown.
+const resendLoginOtp = async (req, res) => {
+    try {
+        const email = String(req.body.email || "").toLowerCase().trim();
+        if (!email) return res.status(400).json({ message: "Email is required." });
+
+        const user = await User.findOne({ email }).select("+loginOtpHash +loginOtpExpiresAt +loginOtpLastSentAt");
+        if (!user || !user.isActive) {
+            return res.status(404).json({ message: "Login verification could not be continued. Please sign in again." });
+        }
+        if (!user.loginOtpHash || !user.loginOtpExpiresAt || user.loginOtpExpiresAt.getTime() < Date.now()) {
+            return res.status(404).json({ message: "Login verification could not be continued. Please sign in again." });
+        }
+
+        if (user.loginOtpLastSentAt && Date.now() - user.loginOtpLastSentAt.getTime() < OTP_RESEND_COOLDOWN_MS) {
+            return res.status(429).json({ message: "Please wait before requesting another code." });
+        }
+
+        await issueOtp(user, "login");
+        return res.json({ message: "A new verification code has been sent." });
+    } catch (error) {
+        console.error("Resend login OTP failed:", error.code || error.name);
+        return res.status(error.code === "EMAIL_NOT_CONFIGURED" ? 503 : 500).json({
+            message: error.code === "EMAIL_NOT_CONFIGURED"
+                ? "Email delivery is not configured. Add the required SMTP settings to backend/.env."
+                : "Unable to resend the verification code."
+        });
+    }
+};
+
+const verifyRegistrationOtp = async (req, res) => {
+    try {
+        const email = String(req.body.email || "").toLowerCase().trim();
+        const otp = String(req.body.otp || "").trim();
+        if (!email || !/^\d{6}$/.test(otp)) {
+            return res.status(400).json({ message: "A valid email and 6-digit code are required." });
+        }
+
+        const user = await User.findOne({ email }).select(
+            "+registrationOtpHash +registrationOtpExpiresAt +registrationOtpAttempts +tokenVersion"
+        );
+        if (!user || user.isEmailVerified || !user.registrationOtpHash) {
+            return res.status(400).json({ message: "Your verification code is invalid or has expired." });
+        }
+        if (!user.registrationOtpExpiresAt || user.registrationOtpExpiresAt.getTime() < Date.now()) {
+            clearOtp(user, "registration");
+            await user.save();
+            return res.status(400).json({ message: "Your verification code has expired. Request a new one." });
+        }
+        if ((user.registrationOtpAttempts || 0) >= OTP_MAX_ATTEMPTS) {
+            return res.status(429).json({ message: "Too many incorrect attempts. Request a new verification code." });
+        }
+        if (!matchesOtp(otp, user.registrationOtpHash)) {
+            user.registrationOtpAttempts = (user.registrationOtpAttempts || 0) + 1;
+            await user.save();
+            return res.status(400).json({ message: "Incorrect verification code." });
+        }
+
+        clearOtp(user, "registration");
+        user.isEmailVerified = true;
+        await user.save();
+        return res.json({
+            message: "Email verified. Your account is ready.",
+            token: generateToken(user._id, user.tokenVersion),
+            user: serializeAuthUser(user)
+        });
+    } catch (error) {
+        console.error("Verify registration code failed:", error.code || error.name);
+        return res.status(500).json({ message: "Unable to verify your email address." });
+    }
+};
+
+const resendRegistrationOtp = async (req, res) => {
+    try {
+        const email = String(req.body.email || "").toLowerCase().trim();
+        if (!email) return res.status(400).json({ message: "Email is required." });
+        const user = await User.findOne({ email, isEmailVerified: false }).select("+registrationOtpLastSentAt");
+        if (!user) return res.status(404).json({ message: "Registration verification could not be continued. Please register again." });
+        if (user.registrationOtpLastSentAt && Date.now() - user.registrationOtpLastSentAt.getTime() < OTP_RESEND_COOLDOWN_MS) {
+            return res.status(429).json({ message: "Please wait before requesting another verification code." });
+        }
+        await issueOtp(user, "registration");
+        return res.json({ message: "A new verification code has been sent." });
+    } catch (error) {
+        console.error("Resend registration code failed:", error.code || error.name);
+        return res.status(error.code === "EMAIL_NOT_CONFIGURED" ? 503 : 500).json({
+            message: error.code === "EMAIL_NOT_CONFIGURED"
+                ? "Email delivery is not configured. Add the required SMTP settings to backend/.env."
+                : "Unable to resend the verification code."
+        });
+    }
+};
+
+const forgotPassword = async (req, res) => {
+    try {
+        const email = String(req.body.email || "").toLowerCase().trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            return res.status(400).json({ message: "Enter a valid email address." });
+        }
+        if (!emailSettingsAvailable()) {
+            return res.status(503).json({ message: "Email delivery is not configured. Add the required SMTP settings to backend/.env." });
+        }
+
+        const response = { message: "If an active account uses that email, a password reset code will be sent." };
+        const user = await User.findOne({ email, isActive: true }).select("+resetOtpLastSentAt");
+        if (!user) return res.status(202).json(response);
+        if (user.resetOtpLastSentAt && Date.now() - user.resetOtpLastSentAt.getTime() < OTP_RESEND_COOLDOWN_MS) {
+            return res.status(202).json(response);
+        }
+        try {
+            await issueOtp(user, "reset");
+        } catch (error) {
+            console.error("Password reset email failed:", error.code || error.name);
+        }
+        return res.status(202).json(response);
+    } catch (error) {
+        console.error("Password reset request failed:", error.code || error.name);
+        return res.status(500).json({ message: "Unable to process the password reset request." });
+    }
+};
+
+const resetPassword = async (req, res) => {
+    try {
+        const email = String(req.body.email || "").toLowerCase().trim();
+        const otp = String(req.body.otp || "").trim();
+        const password = req.body.password;
+        if (!email || !/^\d{6}$/.test(otp) || typeof password !== "string") {
+            return res.status(400).json({ message: "Email, 6-digit code, and new password are required." });
+        }
+        if (password.length < 8 || Buffer.byteLength(password, "utf8") > 72) {
+            return res.status(400).json({ message: "Password must be between 8 and 72 bytes." });
+        }
+
+        const user = await User.findOne({ email, isActive: true }).select(
+            "+resetOtpHash +resetOtpExpiresAt +resetOtpAttempts +password +tokenVersion"
+        );
+        if (!user || !user.resetOtpHash || !user.resetOtpExpiresAt) {
+            return res.status(400).json({ message: "The reset code is invalid or has expired." });
+        }
+        if (user.resetOtpExpiresAt.getTime() < Date.now()) {
+            clearOtp(user, "reset");
+            await user.save();
+            return res.status(400).json({ message: "The reset code has expired. Request a new one." });
+        }
+        if ((user.resetOtpAttempts || 0) >= OTP_MAX_ATTEMPTS) {
+            return res.status(429).json({ message: "Too many incorrect attempts. Request a new reset code." });
+        }
+        if (!matchesOtp(otp, user.resetOtpHash)) {
+            user.resetOtpAttempts = (user.resetOtpAttempts || 0) + 1;
+            await user.save();
+            return res.status(400).json({ message: "The reset code is incorrect." });
+        }
+
+        user.password = await bcrypt.hash(password, 12);
+        user.tokenVersion = (user.tokenVersion || 0) + 1;
+        clearOtp(user, "reset");
+        clearOtp(user, "login");
+        await user.save();
+        return res.json({ message: "Password reset successfully. Please sign in with your new password." });
+    } catch (error) {
+        console.error("Password reset failed:", error.code || error.name);
+        return res.status(500).json({ message: "Unable to reset the password." });
+    }
+};
+
+
+// Verify GitHub OAuth access token against GitHub itself. The returned GitHub
+// account ID must match the identity embedded in the verified Firebase token.
+const verifyGitHubIdentity = async (accessToken, decodedToken) => {
+    if (!accessToken || typeof accessToken !== "string") {
+        throw new Error("GitHub access token is required.");
+    }
+
+    const headers = {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "ResearchHub"
+    };
+
+    const userResponse = await fetch("https://api.github.com/user", { headers });
+    if (!userResponse.ok) {
+        throw new Error("Unable to verify the GitHub account.");
+    }
+    const githubUser = await userResponse.json();
+
+    const emailResponse = await fetch("https://api.github.com/user/emails", { headers });
+    if (!emailResponse.ok) {
+        throw new Error("Unable to verify the GitHub email address.");
+    }
+    const githubEmails = await emailResponse.json();
+    const verifiedPrimaryEmail = Array.isArray(githubEmails)
+        ? githubEmails.find(item => item.primary === true && item.verified === true)
+        : null;
+
+    const firebaseGithubIds = decodedToken.firebase?.identities?.["github.com"] || [];
+    const githubIdMatches = firebaseGithubIds.some(id => String(id) === String(githubUser.id));
+
+    if (!githubIdMatches || !verifiedPrimaryEmail?.email) {
+        throw new Error("The GitHub account or its primary email could not be verified.");
+    }
+
+    return {
+        id: String(githubUser.id),
+        email: String(verifiedPrimaryEmail.email).toLowerCase().trim(),
+        name: String(githubUser.name || githubUser.login || "Researcher").trim()
+    };
+};
+
+const firebaseLogin = async (req, res) => {
+    try {
+        const { idToken, githubAccessToken, role } = req.body;
+        if (!idToken || typeof idToken !== "string") {
+            return res.status(400).json({ message: "Firebase ID token is required." });
+        }
+
+        const decoded = await getAuth().verifyIdToken(idToken, true);
+        const provider = decoded.firebase?.sign_in_provider;
+        let email;
+        let displayName = String(decoded.name || "Researcher").trim().slice(0, 100);
+        let providerId;
+        let providerField;
+
+        if (provider === "google.com") {
+            email = String(decoded.email || "").toLowerCase().trim();
+            if (!email || decoded.email_verified !== true) {
+                return res.status(401).json({ message: "Please use a Google account with a verified email address." });
+            }
+            providerId = decoded.firebase?.identities?.["google.com"]?.[0];
+            providerField = "googleId";
+            if (!providerId) return res.status(401).json({ message: "Google identity could not be verified." });
+        } else if (provider === "github.com") {
+            const githubIdentity = await verifyGitHubIdentity(githubAccessToken, decoded);
+            email = githubIdentity.email;
+            displayName = githubIdentity.name.slice(0, 100);
+            providerId = githubIdentity.id;
+            providerField = "githubId";
+            const firebaseEmail = String(decoded.email || "").toLowerCase().trim();
+            if (firebaseEmail && firebaseEmail !== email) {
+                return res.status(401).json({ message: "The verified GitHub email does not match the Firebase account." });
+            }
+        } else {
+            return res.status(401).json({ message: "Please sign in using Google or GitHub." });
+        }
+
+        const providerMatch = await User.findOne({ [providerField]: String(providerId) }).select("+tokenVersion");
+        let user = providerMatch || await User.findOne({ email }).select("+tokenVersion");
+        if (user && !user.isActive) {
+            return res.status(403).json({ message: "Your account is inactive." });
+        }
+
+        if (!user) {
+            const roleMap = {
+                researcher: "researcher",
+                "team leader": "teamLeader",
+                teamleader: "teamLeader",
+                professor: "professor"
+            };
+            const normalizedRole = roleMap[String(role || "").trim().toLowerCase()];
+            if (!normalizedRole && !role) {
+                return res.status(200).json({
+                    requiresRoleSelection: true,
+                    email,
+                    provider: provider === "google.com" ? "google" : "github"
+                });
+            }
+            if (!normalizedRole) {
+                return res.status(400).json({ message: "Please select a valid registration role." });
+            }
+            user = await User.create({
+                name: displayName || email.split("@")[0],
+                email,
+                role: normalizedRole,
+                isEmailVerified: true,
+                [providerField]: String(providerId)
+            });
+        } else {
+            if (user[providerField] && String(user[providerField]) !== String(providerId)) {
+                return res.status(409).json({ message: "This email is already linked to a different social account." });
+            }
+            if (!user[providerField]) {
+                const linkedAccount = await User.findOne({ [providerField]: String(providerId) });
+                if (linkedAccount && String(linkedAccount._id) !== String(user._id)) {
+                    return res.status(409).json({ message: "This social account is already linked to another user." });
+                }
+                user[providerField] = String(providerId);
+                user.isEmailVerified = true;
+                await user.save();
+            }
+        }
+
+        return res.status(200).json({
+            message: "Social sign-in successful.",
+            token: generateToken(user._id, user.tokenVersion || 0),
+            user: serializeAuthUser(user)
+        });
+    } catch (error) {
+        console.error("Firebase sign-in failed:", error.code || error.name);
+        const credentialUnavailable = ["app/invalid-credential", "auth/invalid-credential", "app/no-app"]
+            .includes(error.code);
+        return res.status(credentialUnavailable ? 503 : 401).json({
+            message: credentialUnavailable
+                ? "Firebase Admin credentials are not configured on the backend."
+                : "Google/GitHub sign-in failed. Please try again."
+        });
+    }
+};
+
+// Return profile fields in the shape expected by the frontend.
+const getMe = async (req, res) => {
+    try {
+        const user = await User.findById(req.user.id);
+        if (!user) return res.status(404).json({ message: "User not found" });
+
+        const profileImage = user.profileImage
+            ? `${req.protocol}://${req.get("host")}/api/auth/profile/avatar/${user.profileImage}`
+            : "";
+
+        return res.json({
+            user: {
+                id: user._id,
+                name: user.name,
+                email: user.email,
+                role: user.role,
+                academicRole: user.academicRole || user.role,
+                institution: user.institution || "",
+                department: user.department || "",
+                location: user.location || "",
+                bio: user.bio || "",
+                education: (user.qualifications || []).map(q =>
+                    [q.degree, q.institution, q.year].filter(Boolean).join(" · ")
+                ).join("\n"),
+                qualifications: user.qualifications || [],
+                researchInterests: user.researchInterests || [],
+                expertise: user.expertise || [],
+                profileImage,
+                avatarUrl: profileImage,
+                publications: (user.publications || []).map(p => ({
+                    id: p._id,
+                    title: p.title || "",
+                    journal: p.journal || "",
+                    year: p.year || 0,
+                    type: p.type || "Journal Article",
+                    doi: p.doi || "",
+                    citations: p.citations || 0,
+                    link: p.link || ""
+                })),
+                createdAt: user.createdAt,
+                updatedAt: user.updatedAt
+            }
+        });
+    } catch (error) {
+        console.error("Get profile error:", error.message);
+        return res.status(500).json({ message: "Unable to fetch profile" });
+    }
+};
+
+// Update editable profile fields. Email and account role are intentionally not editable here.
+const updateProfile = async (req, res) => {
+    try {
+        const allowed = ["name", "institution", "department", "academicRole", "bio", "location", "researchInterests", "expertise"];
+        const updates = {};
+
+        for (const field of allowed) {
+            if (req.body[field] !== undefined) updates[field] = req.body[field];
+        }
+
+        // The profile form exposes education as one text field, while the User
+        // schema stores qualifications as structured subdocuments.
+        if (req.body.education !== undefined) {
+            const degree = String(req.body.education || "").trim();
+            updates.qualifications = degree
+                ? [{ degree, institution: String(req.body.institution || "").trim() }]
+                : [];
+        }
+
+        if (updates.name !== undefined && (!String(updates.name).trim() || String(updates.name).length > 100)) {
+            return res.status(400).json({ message: "Name is required and must be 100 characters or fewer." });
+        }
+
+        for (const field of ["researchInterests", "expertise"]) {
+            if (updates[field] !== undefined && (!Array.isArray(updates[field]) || !updates[field].every(v => typeof v === "string"))) {
+                return res.status(400).json({ message: `${field} must be an array of strings.` });
+            }
+        }
+
+        const user = await User.findByIdAndUpdate(
+            req.user.id,
+            { $set: updates },
+            { new: true, runValidators: true }
+        );
+
+        if (!user) return res.status(404).json({ message: "User not found" });
+        return res.json({ message: "Profile updated successfully", user });
+    } catch (error) {
+        console.error("Update profile error:", error.message);
+        return res.status(500).json({ message: "Unable to update profile" });
+    }
+};
+
+// Upload profile image into the existing GridFS bucket.
+const uploadProfileAvatar = async (req, res) => {
+    try {
+        if (!req.file) return res.status(400).json({ message: "Please select an image." });
+
+        const bucket = getGridFS();
+        const uploadStream = bucket.openUploadStream(
+            `profile-${req.user.id}-${Date.now()}-${req.file.originalname}`,
+            {
+                contentType: req.file.mimetype,
+                metadata: { fileType: "profileAvatar", userId: new mongoose.Types.ObjectId(req.user.id) }
+            }
+        );
+
+        await pipeline(Readable.from(req.file.buffer), uploadStream);
+
+        const oldUser = await User.findById(req.user.id);
+        if (!oldUser) {
+            await bucket.delete(uploadStream.id).catch(() => {});
+            return res.status(404).json({ message: "User not found" });
+        }
+
+        const oldImageId = oldUser.profileImage;
+        oldUser.profileImage = uploadStream.id.toString();
+        await oldUser.save();
+
+        if (oldImageId && mongoose.Types.ObjectId.isValid(oldImageId)) {
+            await bucket.delete(new mongoose.Types.ObjectId(oldImageId)).catch(() => {});
+        }
+
+        const avatarUrl = `${req.protocol}://${req.get("host")}/api/auth/profile/avatar/${uploadStream.id}`;
+        return res.status(201).json({
+            message: "Profile picture updated successfully",
+            user: { id: oldUser._id, name: oldUser.name, email: oldUser.email, role: oldUser.role, profileImage: oldUser.profileImage, avatarUrl }
+        });
+    } catch (error) {
+        console.error("Profile avatar upload error:", error.message);
+        return res.status(500).json({ message: "Unable to upload profile picture" });
+    }
+};
+
+// Public image URL contains an unguessable GridFS ObjectId; profile API itself remains protected.
+const getProfileAvatar = async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.fileId)) {
+            return res.status(400).json({ message: "Invalid image ID." });
+        }
+        const bucket = getGridFS();
+        const id = new mongoose.Types.ObjectId(req.params.fileId);
+        const file = (await bucket.find({ _id: id }).toArray())[0];
+
+        if (!file || file.metadata?.fileType !== "profileAvatar") {
+            return res.status(404).json({ message: "Profile image not found." });
+        }
+
+        res.set("Content-Type", file.contentType || "application/octet-stream");
+        res.set("Cache-Control", "public, max-age=3600");
+        return bucket.openDownloadStream(id).on("error", () => {
+            if (!res.headersSent) res.status(404).end();
+        }).pipe(res);
+    } catch (error) {
+        console.error("Get profile avatar error:", error.message);
+        return res.status(500).json({ message: "Unable to load profile picture." });
+    }
+};
+
+// Add a publication. Mongoose creates a stable subdocument _id.
+const addPublication = async (req, res) => {
+    try {
+        const {
+            title,
+            journal = "",
+            year,
+            link = "",
+            type = "Journal Article",
+            doi = "",
+            citations = 0
+        } = req.body;
+        if (!title || !String(title).trim()) {
+            return res.status(400).json({ message: "Publication title is required." });
+        }
+
+        const user = await User.findById(req.user.id);
+        if (!user) return res.status(404).json({ message: "User not found" });
+
+        user.publications.push({
+            title: String(title).trim(),
+            journal: String(journal),
+            year: year ? Number(year) : undefined,
+            link: String(link),
+            type: String(type),
+            doi: String(doi),
+            citations: Math.max(0, Number(citations) || 0)
+        });
+        await user.save();
+
+        return res.status(201).json({
+            message: "Publication added successfully",
+            user,
+            publication: user.publications[user.publications.length - 1]
+        });
+    } catch (error) {
+        console.error("Add publication error:", error.message);
+        return res.status(500).json({ message: "Unable to add publication" });
+    }
+};
+
+// Delete only a publication owned by the authenticated user.
+const deletePublication = async (req, res) => {
+    try {
+        const user = await User.findById(req.user.id);
+        if (!user) return res.status(404).json({ message: "User not found" });
+
+        const publication = user.publications.id(req.params.publicationId);
+        if (!publication) return res.status(404).json({ message: "Publication not found" });
+
+        publication.deleteOne();
+        await user.save();
+
+        return res.json({ message: "Publication deleted successfully", user });
+    } catch (error) {
+        console.error("Delete publication error:", error.message);
+        return res.status(500).json({ message: "Unable to delete publication" });
+    }
+};
+
+
+// Remove the authenticated user's profile image from GridFS and clear the user field.
+const removeProfileAvatar = async (req, res) => {
+    try {
+        const user = await User.findById(req.user.id);
+        if (!user) return res.status(404).json({ message: "User not found" });
+
+        const oldImageId = user.profileImage;
+        user.profileImage = "";
+        await user.save();
+
+        if (oldImageId && mongoose.Types.ObjectId.isValid(oldImageId)) {
+            const bucket = getGridFS();
+            await bucket.delete(new mongoose.Types.ObjectId(oldImageId)).catch(error => {
+                // The user record is already cleared; a missing GridFS file is harmless.
+                console.warn("Unable to delete old profile image from GridFS:", error.message);
+            });
+        }
+
+        return res.json({
+            message: "Profile picture removed successfully",
+            user: {
+                id: user._id,
+                name: user.name,
+                email: user.email,
+                role: user.role,
+                institution: user.institution || "",
+                department: user.department || "",
+                location: user.location || "",
+                bio: user.bio || "",
+                qualifications: user.qualifications || [],
+                researchInterests: user.researchInterests || [],
+                expertise: user.expertise || [],
+                profileImage: "",
+                avatarUrl: "",
+                publications: (user.publications || []).map(p => ({
+                    id: p._id,
+                    title: p.title || "",
+                    journal: p.journal || "",
+                    year: p.year || 0,
+                    link: p.link || "",
+                    citations: 0
+                }))
+            }
+        });
+    } catch (error) {
+        console.error("Remove profile avatar error:", error.message);
+        return res.status(500).json({ message: "Unable to remove profile picture" });
+    }
+};
+
+
+// Change password for the authenticated user.
+const changePassword = async (req, res) => {
+    try {
+        const { currentPassword, newPassword } = req.body;
+
+        if (!currentPassword || !newPassword) {
+            return res.status(400).json({
+                message: "Current password and new password are required."
+            });
+        }
+
+        if (typeof newPassword !== "string" || newPassword.length < 8) {
+            return res.status(400).json({
+                message: "New password must contain at least 8 characters."
+            });
+        }
+
+        if (currentPassword === newPassword) {
+            return res.status(400).json({
+                message: "New password must be different from your current password."
+            });
+        }
+
+        const user = await User.findById(req.user.id).select("+password");
+        if (!user) {
+            return res.status(404).json({ message: "User not found." });
+        }
+
+        if (!user.password) {
+            return res.status(400).json({
+                message: "This account does not have a password set. Use your sign-in provider."
+            });
+        }
+
+        const isCurrentPasswordValid = await bcrypt.compare(
+            currentPassword,
+            user.password
+        );
+
+        if (!isCurrentPasswordValid) {
+            return res.status(401).json({
+                message: "Current password is incorrect."
+            });
+        }
+
+        user.password = await bcrypt.hash(newPassword, 12);
+        await user.save();
+
+        return res.json({ message: "Password changed successfully." });
+    } catch (error) {
+        console.error("Change password error:", error.message);
+        return res.status(500).json({
+            message: "Unable to change password."
+        });
+    }
+};
+
+module.exports = {
+    registerUser,
+    verifyRegistrationOtp,
+    resendRegistrationOtp,
+    loginUser,
+    verifyLoginOtp,
+    resendLoginOtp,
+    firebaseLogin,
+    forgotPassword,
+    resetPassword,
+    getMe,
+    updateProfile,
+    uploadProfileAvatar,
+    getProfileAvatar,
+    removeProfileAvatar,
+    addPublication,
+    deletePublication,
+    changePassword
+};
