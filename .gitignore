@@ -1,0 +1,14 @@
+node_modules/
+.env
+.env.*
+!.env.example
+serviceAccountKey.json
+*serviceAccountKey*.json
+dist/
+build/
+coverage/
+*.log
+*.local
+.DS_Store
+.vscode/
+.idea/
