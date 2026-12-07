@@ -1,0 +1,206 @@
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+
+@import "tailwindcss";
+
+@theme {
+  --color-background: #09090f;
+  --color-sidebar: #0e0f18;
+  --color-surface: #151621;
+  --color-surface-hover: #1d1e2b;
+  --color-accent: #8b5cf6;
+  --color-accent-light: #a78bfa;
+  --color-cyan: #22d3ee;
+  --font-sans: "Inter", sans-serif;
+  --font-heading: "Plus Jakarta Sans", sans-serif;
+}
+
+:root {
+  font-family: "Inter", sans-serif;
+  color: #f4f4f8;
+  background: #09090f;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-optical-sizing: auto;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  min-width: 320px;
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  overflow-x: hidden;
+  background: #09090f;
+}
+
+button, input, textarea, select {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+::selection {
+  background: rgba(139, 92, 246, 0.4);
+  color: white;
+}
+
+.glass {
+  background: rgba(23, 24, 36, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(18px);
+}
+
+.ambient-glow {
+  background:
+    radial-gradient(ellipse at 85% 0%, rgba(124, 58, 237, 0.13), transparent 38%),
+    radial-gradient(ellipse at 10% 45%, rgba(34, 211, 238, 0.035), transparent 35%);
+}
+
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: #343447 transparent;
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  width: 5px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #343447;
+  border-radius: 10px;
+}
+
+.gradient-text {
+  background: linear-gradient(100deg, #c4b5fd, #8b5cf6, #67e8f9);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.card-glow {
+  transition: border-color 200ms ease, transform 200ms ease, box-shadow 200ms ease;
+}
+
+.card-glow:hover {
+  border-color: rgba(139, 92, 246, 0.3);
+  box-shadow: 0 8px 35px rgba(0, 0, 0, 0.18);
+  transform: translateY(-2px);
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible {
+  outline: 2px solid #a78bfa;
+  outline-offset: 3px;
+}
+/* ResearchHub sidebar scrollbar */
+.sidebar-navigation-scroll {
+  scrollbar-width: auto;
+  scrollbar-color: #7c3aed #191925;
+}
+
+.sidebar-navigation-scroll::-webkit-scrollbar {
+  width: 9px;
+}
+
+.sidebar-navigation-scroll::-webkit-scrollbar-track {
+  background: #191925;
+  border-radius: 10px;
+}
+
+.sidebar-navigation-scroll::-webkit-scrollbar-thumb {
+  background: #7c3aed;
+  border: 2px solid #191925;
+  border-radius: 10px;
+}
+
+.sidebar-navigation-scroll::-webkit-scrollbar-thumb:hover {
+  background: #a78bfa;
+}
+
+/* Responsive layout guardrails */
+#root {
+  min-height: 100vh;
+  min-width: 320px;
+  width: 100%;
+}
+
+img, video, canvas, svg {
+  max-width: 100%;
+}
+
+input, textarea, select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+main, main > *, main section, main article {
+  min-width: 0;
+}
+
+main .overflow-x-auto {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+
+main table {
+  max-width: 100%;
+}
+
+@media (max-width: 639px) {
+  main {
+    width: 100%;
+  }
+
+  main h1 {
+    overflow-wrap: anywhere;
+  }
+
+  main input, main select, main textarea {
+    font-size: 16px;
+  }
+
+  main .grid-cols-5,
+  main .grid-cols-4,
+  main .grid-cols-3,
+  main .grid-cols-2 {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  main .grid-cols-7 {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+
+  main [class*="min-w-["] {
+    max-width: 100%;
+  }
+}
+
+@media (min-width: 640px) and (max-width: 1023px) {
+  main .grid-cols-5,
+  main .grid-cols-4,
+  main .grid-cols-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

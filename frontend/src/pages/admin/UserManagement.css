@@ -1,0 +1,58 @@
+/* Styles scoped to the Admin User Management page only. */
+
+.admin-user-management .admin-user-search {
+  position: relative;
+  min-width: 0;
+}
+
+.admin-user-management .admin-user-search-icon {
+  position: absolute;
+  z-index: 2;
+  left: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.admin-user-management .admin-user-search-input {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding-left: 48px !important;
+  padding-right: 16px !important;
+  color: #f8fafc;
+  background-color: #0b0c14;
+}
+
+.admin-user-management .admin-user-search-input::placeholder {
+  color: #6b7280;
+  opacity: 1;
+}
+
+.admin-user-management .admin-user-select {
+  color-scheme: dark;
+  color: #f3f4f6;
+  background-color: #0b0c14;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.admin-user-management .admin-user-select option {
+  color: #f3f4f6;
+  background-color: #171722;
+}
+
+.admin-user-management .admin-user-select option:checked {
+  color: #ffffff;
+  background-color: #6d28d9;
+}
+
+.admin-user-management .admin-user-select:focus {
+  outline: none;
+  border-color: rgba(139, 92, 246, 0.75);
+}
+
+.admin-user-management .admin-user-select:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
