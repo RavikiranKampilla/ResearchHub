@@ -1,5 +1,5 @@
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Search,
   BookOpen,
@@ -9,62 +9,101 @@ import {
   LoaderCircle,
 } from "lucide-react";
 
-const ResearchSearch = () => {
-  const [query, setQuery] = useState("");
+const searchCache = new Map();
+
+const fetchPapers = async (query, year, signal) => {
+  const fields = "title,author,published,container-title,URL,DOI,type,abstract";
+  const cacheKey = `${query.toLowerCase()}|${year}`;
+  if (searchCache.has(cacheKey)) return searchCache.get(cacheKey);
+
+  const doi = query.match(/^10\.\d{4,9}\/\S+$/i)?.[0];
+  const params = new URLSearchParams({
+    query,
+    rows: "20",
+    select: fields,
+  });
+  if (year) {
+    params.set("filter", `from-pub-date:${year}-01-01,until-pub-date:${year}-12-31`);
+  }
+  const url = doi
+    ? `https://api.crossref.org/works/${encodeURIComponent(doi)}?select=${encodeURIComponent(fields)}`
+    : `https://api.crossref.org/works?${params.toString()}`;
+  const response = await fetch(url, { signal });
+  if (!response.ok) throw new Error("Unable to search research papers.");
+
+  const data = await response.json();
+  const items = Array.isArray(data.message?.items)
+    ? data.message.items
+    : data.message
+      ? [data.message]
+      : [];
+  if (searchCache.size >= 25) {
+    searchCache.delete(searchCache.keys().next().value);
+  }
+  searchCache.set(cacheKey, items);
+  return items;
+};
+
+const ResearchSearch = ({ initialQuery = "" }) => {
+  const [query, setQuery] = useState(initialQuery);
   const [year, setYear] = useState("");
   const [papers, setPapers] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [searched, setSearched] = useState(false);
+  const activeRequest = useRef(null);
 
-  const searchPapers = async (e) => {
-    e.preventDefault();
-
-    if (!query.trim()) return;
-
-    try {
-      setLoading(true);
-      setError("");
+  const runSearch = useCallback(async (searchTerm, selectedYear) => {
+    const trimmedQuery = searchTerm.trim();
+    if (!trimmedQuery) return;
+    const requestedYear = selectedYear.trim();
+    activeRequest.current?.abort();
+    if (requestedYear && !/^\d{4}$/.test(requestedYear)) {
+      activeRequest.current = null;
+      setLoading(false);
+      setError("Enter a four-digit publication year.");
+      setPapers([]);
       setSearched(true);
+      return;
+    }
 
-      const requestedYear = year.trim();
-      if (requestedYear && !/^\d{4}$/.test(requestedYear)) {
-        throw new Error("Enter a four-digit publication year.");
-      }
-
-      const fields = "title,author,published,container-title,URL,DOI,type,abstract";
-      const doi = query.trim().match(/^10\.\d{4,9}\/\S+$/i)?.[0];
-      const params = new URLSearchParams({
-        query: query.trim(),
-        rows: "20",
-        select: fields,
-      });
-      if (requestedYear) {
-        params.set("filter", `from-pub-date:${requestedYear}-01-01,until-pub-date:${requestedYear}-12-31`);
-      }
-      const url = doi
-        ? `https://api.crossref.org/works/${encodeURIComponent(doi)}?select=${encodeURIComponent(fields)}`
-        : `https://api.crossref.org/works?${params.toString()}`;
-
-      const response = await fetch(url);
-
-      if (!response.ok) {
-        throw new Error("Unable to search research papers.");
-      }
-
-      const data = await response.json();
-      const items = Array.isArray(data.message?.items)
-        ? data.message.items
-        : data.message
-          ? [data.message]
-          : [];
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    setLoading(true);
+    setError("");
+    setSearched(true);
+    try {
+      const items = await fetchPapers(trimmedQuery, requestedYear, controller.signal);
+      if (activeRequest.current !== controller) return;
       setPapers(items);
     } catch (err) {
-      setError(err.message);
-      setPapers([]);
+      if (err.name !== "AbortError" && activeRequest.current === controller) {
+        setError(err instanceof Error ? err.message : "Unable to search research papers.");
+        setPapers([]);
+      }
     } finally {
-      setLoading(false);
+      if (activeRequest.current === controller) {
+        activeRequest.current = null;
+        setLoading(false);
+      }
     }
+  }, []);
+
+  useEffect(() => {
+    if (!initialQuery.trim()) return undefined;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void runSearch(initialQuery, "");
+    });
+    return () => {
+      cancelled = true;
+      activeRequest.current?.abort();
+    };
+  }, [initialQuery, runSearch]);
+
+  const searchPapers = (event) => {
+    event.preventDefault();
+    void runSearch(query, year);
   };
 
   const getYear = (paper) => {

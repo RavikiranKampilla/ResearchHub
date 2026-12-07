@@ -82,7 +82,7 @@ function getProjectTitle(notification) {
     }
     return "the project";
 }
-export default function Topbar({ activePage, onMenuClick, onNavigate, onLogout, profile, }) {
+export default function Topbar({ activePage, onMenuClick, onNavigate, onSearchResearch, onLogout, profile, }) {
     const [search, setSearch] = useState("");
     const [showNotifications, setShowNotifications] = useState(false);
     const [showSearch, setShowSearch] = useState(false);
@@ -96,6 +96,13 @@ export default function Topbar({ activePage, onMenuClick, onNavigate, onLogout, 
     const profileName = profile.name || "Researcher";
     const profileRole = profile.role || "Researcher";
     const unreadCount = notifications.filter((notification) => !notification.read).length;
+    const submitResearchSearch = (event) => {
+        event.preventDefault();
+        const query = search.trim();
+        if (!query || !onSearchResearch) return;
+        onSearchResearch(query);
+        setShowSearch(false);
+    };
     const fetchNotifications = async () => {
         try {
             setLoadingNotifications(true);
@@ -266,8 +273,12 @@ export default function Topbar({ activePage, onMenuClick, onNavigate, onLogout, 
       <div className="flex shrink-0 items-center gap-1 sm:gap-3 md:gap-5">
         <div className="relative">
           <div className="hidden w-[260px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 transition focus-within:border-indigo-300 md:flex">
-            <Search size={16} className="shrink-0 text-slate-400"/>
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search research..." className="w-full border-none bg-transparent text-xs text-slate-700 outline-none placeholder:text-slate-400"/>
+            <button type="button" onClick={submitResearchSearch} aria-label="Search research" className="shrink-0 text-slate-400">
+              <Search size={16}/>
+            </button>
+            <input value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => {
+              if (e.key === "Enter") submitResearchSearch(e);
+            }} placeholder="Search research..." className="w-full border-none bg-transparent text-xs text-slate-700 outline-none placeholder:text-slate-400"/>
             <div className="flex shrink-0 items-center gap-1 text-slate-400">
               <Command size={12}/>
               <span className="text-[10px]">K</span>
@@ -277,7 +288,9 @@ export default function Topbar({ activePage, onMenuClick, onNavigate, onLogout, 
             <Search size={19}/>
           </button>
           {showSearch && (<div className="absolute right-0 top-12 w-[min(290px,85vw)] rounded-xl border border-slate-200 bg-white p-3 shadow-xl md:hidden">
-              <input autoFocus value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search research..." className="w-full rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 outline-none focus:border-indigo-300"/>
+              <input autoFocus value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => {
+                if (e.key === "Enter") submitResearchSearch(e);
+              }} placeholder="Search research..." className="w-full rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 outline-none focus:border-indigo-300"/>
               <button type="button" onClick={() => setShowSearch(false)} className="mt-3 text-[10px] text-slate-500">
                 Close search
               </button>

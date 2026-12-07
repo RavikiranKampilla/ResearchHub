@@ -55,6 +55,7 @@ const unwrapList = (value: any, ...keys: string[]): any[] => {
   for (const key of keys) if (Array.isArray(value?.[key])) return value[key];
   return [];
 };
+const notifyWorkspaceChanged = () => window.dispatchEvent(new Event("researchhub:data-changed"));
 
 // ================= AUTH TYPES & API =================
 export interface AuthResponse {
@@ -71,7 +72,11 @@ export interface LoginOtpResponse {
   message?: string;
   requiresOtp?: boolean;
   requiresRoleSelection?: boolean;
+  requiresEmailVerification?: boolean;
+  challengeToken?: string;
   provider?: "google" | "github";
+  token?: string | null;
+  user?: any;
 }
 export interface RegisterData { name: string; email: string; institution: string; password: string; role: string; }
 export interface LoginData { email: string; password: string; }
@@ -83,37 +88,63 @@ export interface FirebaseLoginData {
 }
 
 export const authAPI = {
-  register: async (data: RegisterData): Promise<AuthResponse> => {
-    const response = await apiRequest<any>("/auth/register", { method: "POST", body: JSON.stringify(data) });
-    const user = response?.user ?? response;
-    if (response?.token) sessionStorage.setItem("researchhub_token", response.token);
-    return { ...user, id: idOf(user), token: response?.token ?? null, message: response?.message ?? "Registered" };
+  register: async (data: RegisterData & { idToken: string }): Promise<{ message: string; emailVerified: boolean }> => {
+    return apiRequest("/auth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        idToken: data.idToken,
+        name: data.name,
+        email: data.email,
+        institution: data.institution,
+        role: data.role,
+      }),
+    });
   },
-  login: async (data: LoginData): Promise<LoginOtpResponse> => {
-    const response = await apiRequest<LoginOtpResponse>("/auth/login", { method: "POST", body: JSON.stringify(data) });
-    return response;
-  },
-  verifyLoginOtp: async (email: string, otp: string): Promise<AuthResponse> => {
-    const response = await apiRequest<any>("/auth/login/verify-otp", { method: "POST", body: JSON.stringify({ email, otp }) });
+  migrateLegacyPasswordLogin: (data: LoginData) =>
+    apiRequest<{ customToken: string }>("/auth/migrate-legacy-login", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+  verifyLoginOtp: async (challengeToken: string, otp: string): Promise<AuthResponse> => {
+    const response = await apiRequest<any>("/auth/login/verify-otp", { method: "POST", body: JSON.stringify({ challengeToken, otp }) });
     const user = response?.user ?? response;
     if (response?.token) sessionStorage.setItem("researchhub_token", response.token);
     return { ...user, id: idOf(user), token: response?.token ?? null, message: response?.message ?? "Logged in" };
   },
-  resendLoginOtp: (email: string): Promise<{ message: string }> =>
-    apiRequest("/auth/login/resend-otp", { method: "POST", body: JSON.stringify({ email }) }),
+  resendLoginOtp: (challengeToken: string): Promise<{ message: string; challengeToken: string }> =>
+    apiRequest("/auth/login/resend-otp", { method: "POST", body: JSON.stringify({ challengeToken }) }),
   getCurrentUser: async (): Promise<AuthResponse> => {
     const response = await apiRequest<any>("/auth/me");
     const user = response?.user ?? response;
     return { ...user, id: idOf(user), token: getToken(), institution: user?.institution ?? "", role: user?.role ?? "researcher", message: "Session restored" };
   },
   logout: () => sessionStorage.removeItem("researchhub_token"),
-  sendRegistrationOtp: async (_data: RegisterData) => { throw new Error("Registration OTP is not enabled."); },
-  verifyRegistrationOtp: async (_email: string, _otp: string) => { throw new Error("Registration OTP is not enabled."); },
   firebaseLogin: async (data: FirebaseLoginData): Promise<LoginOtpResponse> => {
-    return apiRequest<LoginOtpResponse>("/auth/firebase", {
+    const response = await apiRequest<LoginOtpResponse>("/auth/firebase", {
       method: "POST",
       body: JSON.stringify(data),
     });
+    if (response.token) sessionStorage.setItem("researchhub_token", response.token);
+    return response;
+  },
+  getTwoFactorStatus: () => apiRequest<{ enabled: boolean; emailVerified: boolean }>("/auth/security/2fa"),
+  beginTwoFactorSetup: (idToken: string) =>
+    apiRequest<{ message: string }>("/auth/security/2fa/setup", { method: "POST", body: JSON.stringify({ idToken }) }),
+  confirmTwoFactorSetup: async (otp: string) => {
+    const response = await apiRequest<{ enabled: boolean; token: string; message: string }>("/auth/security/2fa/setup/verify", {
+      method: "POST",
+      body: JSON.stringify({ otp }),
+    });
+    if (response.token) sessionStorage.setItem("researchhub_token", response.token);
+    return response;
+  },
+  disableTwoFactor: async (idToken: string) => {
+    const response = await apiRequest<{ enabled: boolean; token: string; message: string }>("/auth/security/2fa/disable", {
+      method: "POST",
+      body: JSON.stringify({ idToken }),
+    });
+    if (response.token) sessionStorage.setItem("researchhub_token", response.token);
+    return response;
   },
   changePassword: (data: ChangePasswordData) => apiRequest<void>("/auth/change-password", { method: "PUT", body: JSON.stringify(data) }),
 };
@@ -361,11 +392,19 @@ export const projectAPI = {
     const result = await apiRequest<any>("/projects");
     return unwrapList(result, "projects").map(normalizeProject);
   },
+  getSummary: () => apiRequest<{
+    totalProjects: number;
+    activeProjects: number;
+    totalTeams: number;
+    totalTasks: number;
+    pendingTasks: number;
+  }>("/projects/summary"),
   create: async (project: ProjectData): Promise<ProjectResponse> => {
     const result = await apiRequest<any>("/projects", {
       method: "POST",
       body: JSON.stringify(projectPayload(project)),
     });
+    notifyWorkspaceChanged();
     return normalizeProject(unwrapOne(result, "project"));
   },
   update: async (id: string, project: ProjectData): Promise<ProjectResponse> => {
@@ -373,9 +412,13 @@ export const projectAPI = {
       method: "PUT",
       body: JSON.stringify(projectPayload(project)),
     });
+    notifyWorkspaceChanged();
     return normalizeProject(unwrapOne(result, "project"));
   },
-  delete: (id: string) => apiRequest<void>(`/projects/${id}`, { method: "DELETE" }),
+  delete: async (id: string) => {
+    await apiRequest<void>(`/projects/${id}`, { method: "DELETE" });
+    notifyWorkspaceChanged();
+  },
 };
 
 // ================= MILESTONES =================
@@ -452,22 +495,26 @@ export interface TaskData {
 export interface TaskResponse extends TaskData { id: string; _id?: string; createdBy?: any; completedAt?: string | null; }
 export const taskAPI = {
   getAll: async (projectId: string): Promise<TaskResponse[]> => unwrapList(await apiRequest<any>(`/tasks/project/${projectId}`), "tasks").map((t) => ({ ...t, id: idOf(t) })),
+  getAccessible: async (): Promise<TaskResponse[]> => unwrapList(await apiRequest<any>("/tasks"), "tasks").map((t) => ({ ...t, id: idOf(t) })),
   create: async (task: TaskData, projectId?: string): Promise<TaskResponse> => {
     const id = projectId || task.project;
     if (!id) throw new Error("A project is required to create a task.");
     const payload = { ...task, deadline: task.deadline || task.dueDate || undefined };
     const result = await apiRequest<any>(`/tasks/project/${id}`, { method: "POST", body: JSON.stringify(payload) });
-    const t = unwrapOne(result, "task"); return { ...t, id: idOf(t) };
+    const t = unwrapOne(result, "task"); notifyWorkspaceChanged(); return { ...t, id: idOf(t) };
   },
   update: async (id: string, task: TaskData): Promise<TaskResponse> => {
     const result = await apiRequest<any>(`/tasks/${id}`, { method: "PUT", body: JSON.stringify(task) });
-    const t = unwrapOne(result, "task"); return { ...t, id: idOf(t) };
+    const t = unwrapOne(result, "task"); notifyWorkspaceChanged(); return { ...t, id: idOf(t) };
   },
   updateStatus: async (id: string, status: string): Promise<TaskResponse> => {
     const result = await apiRequest<any>(`/tasks/${id}`, { method: "PUT", body: JSON.stringify({ status }) });
-    const t = unwrapOne(result, "task"); return { ...t, id: idOf(t) };
+    const t = unwrapOne(result, "task"); notifyWorkspaceChanged(); return { ...t, id: idOf(t) };
   },
-  delete: (id: string) => apiRequest<void>(`/tasks/${id}`, { method: "DELETE" }),
+  delete: async (id: string) => {
+    await apiRequest<void>(`/tasks/${id}`, { method: "DELETE" });
+    notifyWorkspaceChanged();
+  },
   addComment: (id: string, message: string) => apiRequest<any>(`/tasks/${id}/comments`, { method: "POST", body: JSON.stringify({ message }) }),
 };
 

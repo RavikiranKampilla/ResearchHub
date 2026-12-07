@@ -6,6 +6,7 @@ const { protect } = require("../middleware/authMiddleware");
 const {
     createProject,
     getProjects,
+    getProjectSummary,
     getProjectById,
     updateProject,
     deleteProject
@@ -18,6 +19,7 @@ router.use(protect);
 router.route("/")
     .post(createProject)
     .get(getProjects);
+router.get("/summary", getProjectSummary);
 
 // Milestone routes are nested under the existing /api/projects mount.
 router.get("/:projectId/milestones", milestoneController.getMilestones);

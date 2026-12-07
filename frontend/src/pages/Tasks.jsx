@@ -183,14 +183,17 @@ function Tasks({ onNavigate }) {
     const [error, setError] = useState("");
     const projectLookup = useMemo(() => new Map(projects.map((project) => [project.id, project.name])), [projects]);
     const projectNames = useMemo(() => projects.map((project) => project.name), [projects]);
-    // Load projects first, then load tasks using the backend's project-scoped route.
+    // Load the accessible task list once instead of issuing one request per project.
     useEffect(() => {
         let cancelled = false;
         const loadTasks = async () => {
             try {
                 setLoading(true);
                 setError("");
-                const projectResponse = await projectAPI.getAll();
+                const [projectResponse, taskResponse] = await Promise.all([
+                    projectAPI.getAll(),
+                    taskAPI.getAll(),
+                ]);
                 const projectList = Array.isArray(projectResponse)
                     ? projectResponse
                     : Array.isArray(projectResponse?.projects)
@@ -209,27 +212,17 @@ function Tasks({ onNavigate }) {
                     ].filter(Boolean).map((member) => [member.id, member])).values()),
                 }));
                 const projectOptions = mappedProjects.filter((project) => Boolean(project.id));
-                const taskResponses = await Promise.all(projectOptions.map(async (project) => {
-                    try {
-                        const result = await taskAPI.getAll(project.id);
-                        const taskList = Array.isArray(result)
-                            ? result
-                            : Array.isArray(result?.tasks)
-                                ? result.tasks
-                                : Array.isArray(result?.data?.tasks)
-                                    ? result.data.tasks
-                                    : [];
-                        return taskList.map((task) => normalizeTask(task, new Map(projectOptions.map((p) => [p.id, p.name])), project.name));
-                    }
-                    catch (requestError) {
-                        // A project with no tasks should not prevent other projects loading.
-                        console.warn(`Unable to load tasks for ${project.name}:`, requestError);
-                        return [];
-                    }
-                }));
+                const projectNamesById = new Map(projectOptions.map((project) => [project.id, project.name]));
+                const taskList = Array.isArray(taskResponse)
+                    ? taskResponse
+                    : Array.isArray(taskResponse?.tasks)
+                        ? taskResponse.tasks
+                        : Array.isArray(taskResponse?.data?.tasks)
+                            ? taskResponse.data.tasks
+                            : [];
                 if (!cancelled) {
                     setProjects(projectOptions);
-                    setTasks(taskResponses.flat());
+                    setTasks(taskList.map((task) => normalizeTask(task, projectNamesById)));
                 }
             }
             catch (err) {

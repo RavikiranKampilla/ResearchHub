@@ -3,15 +3,6 @@ const express = require("express");
 const router = express.Router();
 
 const {
-    registerUser,
-    verifyRegistrationOtp,
-    resendRegistrationOtp,
-    loginUser,
-    verifyLoginOtp,
-    resendLoginOtp,
-    firebaseLogin,
-    forgotPassword,
-    resetPassword,
     getMe,
     updateProfile,
     uploadProfileAvatar,
@@ -21,29 +12,35 @@ const {
     deletePublication,
     changePassword
 } = require("../controllers/authController");
+const {
+    registerUser,
+    migrateLegacyPasswordLogin,
+    firebaseLogin,
+    verifyLoginOtp,
+    resendLoginOtp,
+    getTwoFactorStatus,
+    beginTwoFactorSetup,
+    confirmTwoFactorSetup,
+    disableTwoFactor
+} = require("../controllers/authFlowController");
 
 const { protect } = require("../middleware/authMiddleware");
 const profileImageUpload = require("../middleware/profileImageUpload");
 const createAuthRateLimit = require("../middleware/authRateLimit");
-const registrationLimiter = createAuthRateLimit({ limit: 5 });
 const loginLimiter = createAuthRateLimit({ limit: 10 });
 const otpLimiter = createAuthRateLimit({ limit: 10 });
-const resetLimiter = createAuthRateLimit({ limit: 5 });
 
-// Registration and email/password login
-router.post("/register", registrationLimiter, registerUser);
-router.post("/login", loginLimiter, loginUser);
-
-// Email OTP verification
-router.post("/register/verify-otp", otpLimiter, verifyRegistrationOtp);
-router.post("/register/resend-otp", otpLimiter, resendRegistrationOtp);
+// Firebase verifies the first factor; only a completed API session is accepted by protected routes.
+router.post("/register", createAuthRateLimit({ limit: 5 }), registerUser);
+router.post("/migrate-legacy-login", loginLimiter, migrateLegacyPasswordLogin);
 router.post("/login/verify-otp", otpLimiter, verifyLoginOtp);
 router.post("/login/resend-otp", otpLimiter, resendLoginOtp);
-router.post("/forgot-password", resetLimiter, forgotPassword);
-router.post("/reset-password", otpLimiter, resetPassword);
 
-// Google and GitHub authentication through Firebase
 router.post("/firebase", loginLimiter, firebaseLogin);
+router.get("/security/2fa", protect, getTwoFactorStatus);
+router.post("/security/2fa/setup", protect, otpLimiter, beginTwoFactorSetup);
+router.post("/security/2fa/setup/verify", protect, otpLimiter, confirmTwoFactorSetup);
+router.post("/security/2fa/disable", protect, otpLimiter, disableTwoFactor);
 
 // Profile image routes
 router.get("/profile/avatar/:fileId", getProfileAvatar);

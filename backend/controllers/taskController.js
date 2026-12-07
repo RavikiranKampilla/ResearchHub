@@ -52,6 +52,33 @@ const canManageTasks = (project, user) => {
 // Validate project ID
 const validProjectId = id => mongoose.Types.ObjectId.isValid(id);
 
+const getTasksForProjects = async (projectIds) => {
+    const tasks = await Task.aggregate([
+        { $match: { project: { $in: projectIds } } },
+        { $sort: { createdAt: -1 } },
+        {
+            $project: {
+                project: 1,
+                title: 1,
+                description: 1,
+                assignedTo: 1,
+                createdBy: 1,
+                priority: 1,
+                status: 1,
+                deadline: 1,
+                completedAt: 1,
+                createdAt: 1,
+                updatedAt: 1,
+                comments: { $size: { $ifNull: ["$comments", []] } }
+            }
+        }
+    ]);
+    return Task.populate(tasks, [
+        { path: "assignedTo", select: "name email profileImage" },
+        { path: "createdBy", select: "name email" }
+    ]);
+};
+
 // Create task
 const createTask = async (req, res) => {
     try {
@@ -189,12 +216,7 @@ const getProjectTasks = async (req, res) => {
             });
         }
 
-        const tasks = await Task.find({
-            project: project._id
-        })
-            .populate("assignedTo", "name email profileImage")
-            .populate("createdBy", "name email")
-            .sort({ createdAt: -1 });
+        const tasks = await getTasksForProjects([project._id]);
 
         res.json({
             totalTasks: tasks.length,
@@ -205,6 +227,24 @@ const getProjectTasks = async (req, res) => {
         res.status(500).json({
             message: "Unable to fetch tasks"
         });
+    }
+};
+
+const getAccessibleTasks = async (req, res) => {
+    try {
+        const projectFilter = req.user.role === "admin"
+            ? {}
+            : { $or: [{ owner: req.user._id }, { "members.user": req.user._id }] };
+        const projects = await Project.find(projectFilter).select("_id").lean();
+        const projectIds = projects.map(project => project._id);
+        if (!projectIds.length) return res.json({ totalTasks: 0, tasks: [] });
+
+        const tasks = await getTasksForProjects(projectIds);
+
+        return res.json({ totalTasks: tasks.length, tasks });
+    } catch (error) {
+        console.error("Accessible task list error:", error.message);
+        return res.status(500).json({ message: "Unable to fetch tasks." });
     }
 };
 
@@ -516,6 +556,7 @@ const addTaskComment = async (req, res) => {
 module.exports = {
     createTask,
     getProjectTasks,
+    getAccessibleTasks,
     getTaskById,
     updateTask,
     deleteTask,

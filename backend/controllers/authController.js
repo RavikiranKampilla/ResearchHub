@@ -3,7 +3,6 @@ const bcrypt = require("bcryptjs");
 const generateToken = require("../utils/generateToken");
 const mongoose = require("mongoose");
 const crypto = require("crypto");
-const nodemailer = require("nodemailer");
 const { Readable } = require("stream");
 const { pipeline } = require("stream/promises");
 const { getGridFS } = require("../config/gridfs");
@@ -14,9 +13,7 @@ require("../config/firebaseAdmin");
 const OTP_EXPIRY_MS = 5 * 60 * 1000;
 const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
-const emailSettingsAvailable = () =>
-    ["EMAIL_HOST", "EMAIL_PORT", "EMAIL_USER", "EMAIL_PASS", "EMAIL_FROM"]
-        .every(key => Boolean(process.env[key]));
+const emailSettingsAvailable = () => false;
 
 const hashOtp = (otp) => {
     if (!process.env.JWT_SECRET) throw new Error("JWT_SECRET is required to secure verification codes.");
@@ -46,35 +43,7 @@ const escapeHtml = (value) => String(value || "").replace(/[&<>"']/g, (character
 })[character]);
 
 const sendOtpEmail = async (user, otp, purpose) => {
-    const { EMAIL_HOST, EMAIL_PORT, EMAIL_USER, EMAIL_PASS, EMAIL_FROM } = process.env;
-    if (!emailSettingsAvailable()) {
-        const error = new Error("Email service is not configured.");
-        error.code = "EMAIL_NOT_CONFIGURED";
-        throw error;
-    }
-
-    const transporter = nodemailer.createTransport({
-        host: EMAIL_HOST,
-        port: Number(EMAIL_PORT),
-        secure: Number(EMAIL_PORT) === 465,
-        requireTLS: Number(EMAIL_PORT) === 587,
-        auth: { user: EMAIL_USER, pass: EMAIL_PASS },
-    });
-
-    const action = purpose === "registration"
-        ? "verify your email address"
-        : purpose === "reset"
-            ? "reset your ResearchHub password"
-            : "complete your ResearchHub sign-in";
-    const safeName = escapeHtml(user.name || "Researcher");
-
-    await transporter.sendMail({
-        from: EMAIL_FROM,
-        to: user.email,
-        subject: "Your ResearchHub verification code",
-        text: `Hello ${user.name || "Researcher"}, use ${otp} to ${action}. It expires in 5 minutes. If you did not request this, you can ignore this email.`,
-        html: `<div style="font-family:Arial,sans-serif;max-width:520px;margin:auto;padding:24px;color:#202033"><h2>ResearchHub verification</h2><p>Hello ${safeName},</p><p>Use this code to ${action}:</p><div style="font-size:32px;font-weight:700;letter-spacing:8px;padding:18px;background:#f3f0ff;border-radius:12px;text-align:center;color:#6636d9">${otp}</div><p>This code expires in 5 minutes. If you did not request it, you can ignore this email.</p><p style="color:#666;font-size:12px">Never share this code with anyone.</p></div>`,
-    });
+    throw new Error("Legacy email-code authentication has been removed.");
 };
 
 const issueOtp = async (user, purpose) => {
@@ -115,7 +84,7 @@ const registerUser = async (req, res) => {
             return res.status(400).json({ message: "Password must be between 8 and 72 bytes." });
         }
         if (!emailSettingsAvailable()) {
-            return res.status(503).json({ message: "Email delivery is not configured. Add the required SMTP settings to backend/.env." });
+            return res.status(503).json({ message: "Email-code authentication is no longer available." });
         }
         if (name.trim().length > 100 || institution.trim().length > 200) {
             return res.status(400).json({ message: "Name or institution is too long." });
@@ -152,7 +121,7 @@ const registerUser = async (req, res) => {
         console.error("Registration failed:", error.code || error.name);
         return res.status(error.code === "EMAIL_NOT_CONFIGURED" ? 503 : 500).json({
             message: error.code === "EMAIL_NOT_CONFIGURED"
-                ? "Email delivery is not configured. Add the required SMTP settings to backend/.env."
+                ? "Email-code authentication is no longer available."
                 : "Unable to start registration. Please try again."
         });
     }
@@ -191,7 +160,7 @@ const loginUser = async (req, res) => {
         console.error("Login OTP failed:", error.code || error.name);
         return res.status(error.code === "EMAIL_NOT_CONFIGURED" ? 503 : 500).json({
             message: error.code === "EMAIL_NOT_CONFIGURED"
-                ? "Email delivery is not configured. Add the required SMTP settings to backend/.env."
+                ? "Email-code authentication is no longer available."
                 : "Unable to send the login verification code."
         });
     }
@@ -266,7 +235,7 @@ const resendLoginOtp = async (req, res) => {
         console.error("Resend login OTP failed:", error.code || error.name);
         return res.status(error.code === "EMAIL_NOT_CONFIGURED" ? 503 : 500).json({
             message: error.code === "EMAIL_NOT_CONFIGURED"
-                ? "Email delivery is not configured. Add the required SMTP settings to backend/.env."
+                ? "Email-code authentication is no longer available."
                 : "Unable to resend the verification code."
         });
     }
@@ -329,7 +298,7 @@ const resendRegistrationOtp = async (req, res) => {
         console.error("Resend registration code failed:", error.code || error.name);
         return res.status(error.code === "EMAIL_NOT_CONFIGURED" ? 503 : 500).json({
             message: error.code === "EMAIL_NOT_CONFIGURED"
-                ? "Email delivery is not configured. Add the required SMTP settings to backend/.env."
+                ? "Email-code authentication is no longer available."
                 : "Unable to resend the verification code."
         });
     }
@@ -342,7 +311,7 @@ const forgotPassword = async (req, res) => {
             return res.status(400).json({ message: "Enter a valid email address." });
         }
         if (!emailSettingsAvailable()) {
-            return res.status(503).json({ message: "Email delivery is not configured. Add the required SMTP settings to backend/.env." });
+            return res.status(503).json({ message: "Email-code authentication is no longer available." });
         }
 
         const response = { message: "If an active account uses that email, a password reset code will be sent." };
@@ -878,15 +847,6 @@ const changePassword = async (req, res) => {
 };
 
 module.exports = {
-    registerUser,
-    verifyRegistrationOtp,
-    resendRegistrationOtp,
-    loginUser,
-    verifyLoginOtp,
-    resendLoginOtp,
-    firebaseLogin,
-    forgotPassword,
-    resetPassword,
     getMe,
     updateProfile,
     uploadProfileAvatar,

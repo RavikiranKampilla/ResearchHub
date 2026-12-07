@@ -33,6 +33,14 @@ const protect = async (req, res, next) => {
             });
         }
 
+        if (!user.isEmailVerified) {
+            return res.status(403).json({ message: "Verify your email address before accessing ResearchHub." });
+        }
+
+        if (user.twoFactorEnabled && decoded.twoFactorComplete !== true) {
+            return res.status(401).json({ message: "Complete two-factor authentication before accessing ResearchHub." });
+        }
+
         req.user = user;
         next();
 

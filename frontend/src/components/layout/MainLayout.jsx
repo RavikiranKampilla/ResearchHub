@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import Sidebar from "./Sidebar";
 import Topbar from "./Topbar";
-export default function MainLayout({ children, activePage, onNavigate, onLogout, profile, }) {
+export default function MainLayout({ children, activePage, onNavigate, onSearchResearch, onLogout, profile, }) {
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
     useEffect(() => {
         if (!mobileMenuOpen)
@@ -46,7 +46,7 @@ export default function MainLayout({ children, activePage, onNavigate, onLogout,
         </div>)}
 
       <div className="ambient-glow flex min-h-dvh min-w-0 flex-1 flex-col">
-        <Topbar activePage={activePage} onMenuClick={() => setMobileMenuOpen(true)} onNavigate={handleNavigate} onLogout={onLogout} profile={profile}/>
+        <Topbar activePage={activePage} onMenuClick={() => setMobileMenuOpen(true)} onNavigate={handleNavigate} onSearchResearch={onSearchResearch} onLogout={onLogout} profile={profile}/>
         <main className="min-w-0 w-full flex-1 overflow-x-clip">{children}</main>
       </div>
     </div>);

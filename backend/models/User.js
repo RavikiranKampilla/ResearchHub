@@ -10,6 +10,7 @@ const userSchema = new mongoose.Schema(
         // OAuth provider IDs
         googleId: { type: String, sparse: true },
         githubId: { type: String, sparse: true },
+        firebaseUid: { type: String, sparse: true },
 
         role: {
             type: String,
@@ -44,6 +45,13 @@ const userSchema = new mongoose.Schema(
         loginOtpExpiresAt: { type: Date, select: false },
         loginOtpAttempts: { type: Number, default: 0, select: false },
         loginOtpLastSentAt: { type: Date, select: false },
+        loginOtpChallengeId: { type: String, select: false },
+        twoFactorEnabled: { type: Boolean, default: false },
+        twoFactorSetupOtpHash: { type: String, select: false },
+        twoFactorSetupOtpExpiresAt: { type: Date, select: false },
+        twoFactorSetupOtpAttempts: { type: Number, default: 0, select: false },
+        twoFactorSetupOtpLastSentAt: { type: Date, select: false },
+        twoFactorSetupChallengeId: { type: String, select: false },
         registrationOtpHash: { type: String, select: false },
         registrationOtpExpiresAt: { type: Date, select: false },
         registrationOtpAttempts: { type: Number, default: 0, select: false },

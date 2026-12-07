@@ -1,5 +1,6 @@
 
 const Project = require("../models/Project");
+const Task = require("../models/Task");
 
 // Create project
 const createProject = async (req, res) => {
@@ -66,7 +67,8 @@ const getProjects = async (req, res) => {
         const projects = await Project.find(accessFilter)
         .populate("owner", "name email")
         .populate("members.user", "name email")
-        .sort({ updatedAt: -1 });
+        .sort({ updatedAt: -1 })
+        .lean();
 
         res.json({
             count: projects.length,
@@ -80,12 +82,64 @@ const getProjects = async (req, res) => {
     }
 };
 
+const getProjectSummary = async (req, res) => {
+    try {
+        const projectFilter = req.user.role === "admin"
+            ? {}
+            : { $or: [{ owner: req.user._id }, { "members.user": req.user._id }] };
+        const [summary = {}] = await Project.aggregate([
+            { $match: projectFilter },
+            {
+                $lookup: {
+                    from: Task.collection.name,
+                    let: { projectId: "$_id" },
+                    pipeline: [
+                        { $match: { $expr: { $eq: ["$project", "$$projectId"] } } },
+                        {
+                            $group: {
+                                _id: null,
+                                total: { $sum: 1 },
+                                pending: { $sum: { $cond: [{ $ne: ["$status", "completed"] }, 1, 0] } }
+                            }
+                        }
+                    ],
+                    as: "taskCounts"
+                }
+            },
+            {
+                $group: {
+                    _id: null,
+                    totalProjects: { $sum: 1 },
+                    activeProjects: {
+                        $sum: { $cond: [{ $not: [{ $in: ["$status", ["completed", "onHold"]] }] }, 1, 0] }
+                    },
+                    totalTeams: { $sum: { $cond: [{ $gt: [{ $size: { $ifNull: ["$members", []] } }, 0] }, 1, 0] } },
+                    totalTasks: { $sum: { $ifNull: [{ $arrayElemAt: ["$taskCounts.total", 0] }, 0] } },
+                    pendingTasks: { $sum: { $ifNull: [{ $arrayElemAt: ["$taskCounts.pending", 0] }, 0] } }
+                }
+            },
+            { $project: { _id: 0 } }
+        ]);
+        return res.json({
+            totalProjects: summary.totalProjects || 0,
+            activeProjects: summary.activeProjects || 0,
+            totalTeams: summary.totalTeams || 0,
+            totalTasks: summary.totalTasks || 0,
+            pendingTasks: summary.pendingTasks || 0
+        });
+    } catch (error) {
+        console.error("Project summary error:", error.message);
+        return res.status(500).json({ message: "Unable to load project summary." });
+    }
+};
+
 // Get single project
 const getProjectById = async (req, res) => {
     try {
         const project = await Project.findById(req.params.id)
             .populate("owner", "name email")
-            .populate("members.user", "name email");
+            .populate("members.user", "name email")
+            .lean();
 
         if (!project) {
             return res.status(404).json({
@@ -212,6 +266,7 @@ const deleteProject = async (req, res) => {
 module.exports = {
     createProject,
     getProjects,
+    getProjectSummary,
     getProjectById,
     updateProject,
     deleteProject

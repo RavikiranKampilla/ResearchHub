@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Eye, EyeOff, Mail, LockKeyhole, ArrowRight, ShieldCheck, RefreshCw, ArrowLeft, UserRound, } from "lucide-react";
 import { motion } from "framer-motion";
 import AuthLayout from "../../components/auth/AuthLayout";
-function Login({ onLogin, onGoogleLogin, onGitHubLogin, onConfirmGitHubLogin, onCancelGitHubLogin, pendingGitHubAccount, onVerifyOtp, onResendOtp, pendingLoginEmail, pendingLoginProvider, pendingSocialRoleSelection, pendingSocialRoleEmail, onCompleteSocialRegistration, onCancelSocialRegistration, onNavigate, sessionError, }) {
+function Login({ onLogin, onGoogleLogin, onGitHubLogin, onConfirmGitHubLogin, onCancelGitHubLogin, pendingGitHubAccount, onVerifyOtp, onResendOtp, pendingLoginEmail, pendingLoginProvider, pendingEmailVerification, onResendEmailVerification, onConfirmEmailVerification, onCancelEmailVerification, pendingSocialRoleSelection, pendingSocialRoleEmail, onCompleteSocialRegistration, onCancelSocialRegistration, onNavigate, sessionError, }) {
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [showPassword, setShowPassword] = useState(false);
@@ -17,18 +17,18 @@ function Login({ onLogin, onGoogleLogin, onGitHubLogin, onConfirmGitHubLogin, on
     const [selectedSocialRole, setSelectedSocialRole] = useState("");
     const [roleLoading, setRoleLoading] = useState(false);
     const isBusy = isSubmitting || socialLoading !== null;
-    const isOtpStage = Boolean(pendingLoginEmail);
+    const isOtpStage = Boolean(pendingLoginEmail) && !pendingEmailVerification;
     const isGitHubConfirmationStage = Boolean(pendingGitHubAccount);
     // OTP RESEND COUNTDOWN
     useEffect(() => {
-        if (!isOtpStage || countdown <= 0) {
+        if ((!isOtpStage && !pendingEmailVerification) || countdown <= 0) {
             return;
         }
         const timer = window.setInterval(() => {
             setCountdown((previous) => Math.max(0, previous - 1));
         }, 1000);
         return () => window.clearInterval(timer);
-    }, [isOtpStage, countdown]);
+    }, [isOtpStage, pendingEmailVerification, countdown]);
     // EMAIL/PASSWORD LOGIN
     const handleSubmit = async (event) => {
         event.preventDefault();
@@ -160,17 +160,47 @@ function Login({ onLogin, onGoogleLogin, onGitHubLogin, onConfirmGitHubLogin, on
             setResendLoading(false);
         }
     };
+    const handleConfirmEmailVerification = async () => {
+        setError("");
+        try {
+            setOtpLoading(true);
+            await onConfirmEmailVerification();
+        }
+        catch (verificationError) {
+            setError(verificationError instanceof Error ? verificationError.message : "Unable to verify your email.");
+        }
+        finally {
+            setOtpLoading(false);
+        }
+    };
+    const handleResendEmailVerification = async () => {
+        if (countdown > 0) return;
+        setError("");
+        try {
+            setResendLoading(true);
+            await onResendEmailVerification();
+            setCountdown(60);
+        }
+        catch (verificationError) {
+            setError(verificationError instanceof Error ? verificationError.message : "Unable to resend the verification link.");
+        }
+        finally {
+            setResendLoading(false);
+        }
+    };
     const providerLabel = pendingLoginProvider === "google"
         ? "Google"
         : pendingLoginProvider === "github"
             ? "GitHub"
             : "email and password";
     return (<AuthLayout title={pendingSocialRoleSelection ? "Choose your ResearchHub role" :
-            isGitHubConfirmationStage ? "Confirm your GitHub account" :
-                isOtpStage ? "Verify your identity" : "Welcome back"} subtitle={pendingSocialRoleSelection ? "Select the role that best describes you. This will be saved to your account." :
-            isGitHubConfirmationStage ? "Make sure this is the GitHub account you want to use for ResearchHub." :
-                isOtpStage ? "Enter the verification code sent to your registered email address." :
-                    "Sign in to continue to your research workspace."}>
+            pendingEmailVerification ? "Verify your email" :
+                isGitHubConfirmationStage ? "Confirm your GitHub account" :
+                    isOtpStage ? "Verify your identity" : "Welcome back"} subtitle={pendingSocialRoleSelection ? "Select the role that best describes you. This will be saved to your account." :
+            pendingEmailVerification ? "Verify your email address before continuing to your workspace." :
+                isGitHubConfirmationStage ? "Make sure this is the GitHub account you want to use for ResearchHub." :
+                    isOtpStage ? "Enter the verification code sent to your registered email address." :
+                        "Sign in to continue to your research workspace."}>
       {/* FIRST-TIME SOCIAL REGISTRATION ROLE SELECTION */}
       {pendingSocialRoleSelection ? (<motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="space-y-5">
           <div className="text-center">
@@ -222,7 +252,23 @@ function Login({ onLogin, onGoogleLogin, onGitHubLogin, onConfirmGitHubLogin, on
                     setRoleLoading(false);
                 }
             }} className="w-full rounded-xl border border-white/[0.09] bg-white/[0.02] py-3 text-sm font-medium text-gray-300 transition hover:bg-white/[0.05] disabled:opacity-50">Cancel and return to login</button>
-        </motion.div>) : isGitHubConfirmationStage && pendingGitHubAccount ? (<motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
+        </motion.div>) : pendingEmailVerification ? (<motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
+            <div className="flex flex-col items-center text-center">
+              <ShieldCheck size={30} className="text-violet-400"/>
+              <p className="mt-4 text-sm text-gray-400">A verification link was sent to</p>
+              <p className="mt-1 break-all text-sm font-medium text-violet-300">{pendingLoginEmail}</p>
+              <p className="mt-3 text-xs leading-5 text-gray-500">Open the link in your email, then return here and confirm.</p>
+            </div>
+            {error && <p role="alert" className="rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-xs text-red-300">{error}</p>}
+            <button type="button" onClick={handleConfirmEmailVerification} disabled={otpLoading} className="w-full rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 py-3.5 text-sm font-semibold text-white disabled:opacity-50">
+              {otpLoading ? "Checking verification..." : "I've verified my email"}
+            </button>
+            <button type="button" onClick={handleResendEmailVerification} disabled={countdown > 0 || resendLoading} className="flex w-full items-center justify-center gap-2 py-2 text-sm text-violet-300 disabled:text-gray-600">
+              <RefreshCw size={14} className={resendLoading ? "animate-spin" : ""}/>
+              {countdown > 0 ? `Resend link in ${countdown}s` : "Resend verification link"}
+            </button>
+            <button type="button" onClick={onCancelEmailVerification} className="w-full py-2 text-sm text-gray-400 hover:text-white">Cancel and return to sign in</button>
+          </motion.div>) : isGitHubConfirmationStage && pendingGitHubAccount ? (<motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
           <div className="flex flex-col items-center text-center">
             <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-violet-500/20 bg-violet-500/10">
               <svg viewBox="0 0 24 24" aria-hidden="true" className="h-7 w-7 fill-current text-white">

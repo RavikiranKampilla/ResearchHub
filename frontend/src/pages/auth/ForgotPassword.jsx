@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, Mail, ShieldCheck } from "lucide-react";
 import { motion } from "framer-motion";
 import AuthLayout from "../../components/auth/AuthLayout";
 
-export default function ForgotPassword({ onNavigate, onForgotPassword, onContinue }) {
+export default function ForgotPassword({ onNavigate, onForgotPassword }) {
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");
   const [requested, setRequested] = useState(false);
@@ -17,7 +17,7 @@ export default function ForgotPassword({ onNavigate, onForgotPassword, onContinu
       await onForgotPassword(email.trim());
       setRequested(true);
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Unable to request a reset code.");
+      setError(requestError instanceof Error ? requestError.message : "Unable to request a password reset.");
     } finally {
       setLoading(false);
     }
@@ -30,21 +30,18 @@ export default function ForgotPassword({ onNavigate, onForgotPassword, onContinu
           <div className="flex items-start gap-3 rounded-xl border border-violet-400/15 bg-violet-500/[0.06] p-4">
             <ShieldCheck size={20} className="mt-0.5 shrink-0 text-violet-300" />
             <p className="text-xs leading-5 text-gray-300">
-              If an active account uses that address, a reset code will arrive shortly. Check your inbox and spam folder.
+              If an account uses that address, Firebase will send a password reset link. Check your inbox and spam folder.
             </p>
           </div>
-          <button type="button" onClick={() => onContinue(email.trim())} className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 py-3.5 text-sm font-semibold text-white">
-            Enter reset code <ArrowRight size={17} />
-          </button>
-          <button type="button" onClick={() => onNavigate("Login")} className="flex w-full items-center justify-center gap-2 py-2 text-sm text-gray-400 hover:text-white">
-            <ArrowLeft size={16} /> Back to sign in
+          <button type="button" onClick={() => onNavigate("Login")} className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 py-3.5 text-sm font-semibold text-white">
+            Back to sign in <ArrowRight size={17} />
           </button>
         </motion.div>
       ) : (
         <motion.form initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} onSubmit={handleSubmit} className="space-y-6">
           <div className="flex items-center gap-3 rounded-xl border border-violet-400/15 bg-violet-500/[0.06] p-4">
             <ShieldCheck size={20} className="shrink-0 text-violet-300" />
-            <p className="text-xs leading-5 text-gray-400">We will send a one-time reset code if the address belongs to an active account.</p>
+            <p className="text-xs leading-5 text-gray-400">Firebase will email you a secure password reset link.</p>
           </div>
           <div>
             <label htmlFor="recovery-email" className="mb-2 block text-sm font-medium text-gray-300">Registered email address</label>
@@ -55,7 +52,7 @@ export default function ForgotPassword({ onNavigate, onForgotPassword, onContinu
           </div>
           {error && <p role="alert" className="rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-xs text-red-300">{error}</p>}
           <button type="submit" disabled={loading} className="group flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 py-3.5 text-sm font-semibold text-white disabled:opacity-60">
-            {loading ? "Sending request..." : "Send reset code"}
+            {loading ? "Sending request..." : "Send reset link"}
             {!loading && <ArrowRight size={17} />}
           </button>
           <button type="button" onClick={() => onNavigate("Login")} className="flex w-full items-center justify-center gap-2 py-2 text-sm text-gray-400 hover:text-white">

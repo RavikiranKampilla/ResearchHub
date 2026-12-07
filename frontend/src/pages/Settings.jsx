@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import { Eye, EyeOff, LockKeyhole, Mail, Building2, UserRound, ShieldCheck, Loader2, CheckCircle2, } from "lucide-react";
 import { toast } from "sonner";
 import { authAPI, profileAPI } from "../services/api.js";
+import { reauthenticateFirebaseUser, updateFirebasePassword } from "../firebase/firebase.js";
 const API_ORIGIN = (import.meta.env.VITE_API_URL || "http://localhost:5000/api").replace(/\/api\/?$/, "");
 const inputClass = "w-full rounded-xl border border-white/[0.09] bg-[#10111b] px-4 py-3 text-sm text-white outline-none transition placeholder:text-gray-500 focus:border-violet-500/60 focus:ring-2 focus:ring-violet-500/10";
 const labelClass = "mb-2 block text-sm font-medium text-gray-300";
@@ -20,6 +21,13 @@ export default function Settings() {
     const [profile, setProfile] = useState(null);
     const [loadingProfile, setLoadingProfile] = useState(true);
     const [changingPassword, setChangingPassword] = useState(false);
+    const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
+    const [emailVerified, setEmailVerified] = useState(false);
+    const [setupPending, setSetupPending] = useState(false);
+    const [twoFactorOtp, setTwoFactorOtp] = useState("");
+    const [setupResendCountdown, setSetupResendCountdown] = useState(0);
+    const [reauthPassword, setReauthPassword] = useState("");
+    const [changingTwoFactor, setChangingTwoFactor] = useState(false);
     const [showCurrent, setShowCurrent] = useState(false);
     const [showNew, setShowNew] = useState(false);
     const [showConfirm, setShowConfirm] = useState(false);
@@ -30,6 +38,15 @@ export default function Settings() {
     });
     useEffect(() => {
         let active = true;
+        authAPI.getTwoFactorStatus()
+            .then((status) => {
+                if (!active) return;
+                setTwoFactorEnabled(Boolean(status.enabled));
+                setEmailVerified(Boolean(status.emailVerified));
+            })
+            .catch((error) => {
+                if (active) toast.error(error instanceof Error ? error.message : "Unable to load two-factor settings.");
+            });
         const loadAccount = async () => {
             try {
                 const data = await profileAPI.get();
@@ -74,6 +91,11 @@ export default function Settings() {
             active = false;
         };
     }, []);
+    useEffect(() => {
+        if (!setupPending || setupResendCountdown <= 0) return undefined;
+        const timer = window.setTimeout(() => setSetupResendCountdown((value) => Math.max(0, value - 1)), 1000);
+        return () => window.clearTimeout(timer);
+    }, [setupPending, setupResendCountdown]);
     const updatePasswordField = (field, value) => {
         setPasswords((current) => ({
             ...current,
@@ -96,10 +118,8 @@ export default function Settings() {
         }
         setChangingPassword(true);
         try {
-            await authAPI.changePassword({
-                currentPassword: passwords.currentPassword,
-                newPassword: passwords.newPassword,
-            });
+            await reauthenticateFirebaseUser(passwords.currentPassword);
+            await updateFirebasePassword(passwords.newPassword);
             toast.success("Password changed successfully.");
             setPasswords({
                 currentPassword: "",
@@ -117,6 +137,60 @@ export default function Settings() {
         }
         finally {
             setChangingPassword(false);
+        }
+    };
+    const handleBeginTwoFactorSetup = async () => {
+        if (!emailVerified) {
+            toast.error("Verify your email address before enabling two-factor authentication.");
+            return;
+        }
+        setChangingTwoFactor(true);
+        try {
+            const idToken = await reauthenticateFirebaseUser(reauthPassword);
+            await authAPI.beginTwoFactorSetup(idToken);
+            setSetupPending(true);
+            setSetupResendCountdown(60);
+            setTwoFactorOtp("");
+            toast.success("A setup code was sent to your verified email address.");
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Unable to start two-factor setup.");
+        } finally {
+            setChangingTwoFactor(false);
+        }
+    };
+    const handleConfirmTwoFactorSetup = async (event) => {
+        event.preventDefault();
+        if (!/^\d{6}$/.test(twoFactorOtp)) {
+            toast.error("Enter the complete 6-digit setup code.");
+            return;
+        }
+        setChangingTwoFactor(true);
+        try {
+            await authAPI.confirmTwoFactorSetup(twoFactorOtp);
+            setTwoFactorEnabled(true);
+            setSetupPending(false);
+            setTwoFactorOtp("");
+            setReauthPassword("");
+            toast.success("Two-factor authentication is enabled.");
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Unable to verify the setup code.");
+        } finally {
+            setChangingTwoFactor(false);
+        }
+    };
+    const handleDisableTwoFactor = async () => {
+        if (!window.confirm("Disable email two-factor authentication for this account?")) return;
+        setChangingTwoFactor(true);
+        try {
+            const idToken = await reauthenticateFirebaseUser(reauthPassword);
+            await authAPI.disableTwoFactor(idToken);
+            setTwoFactorEnabled(false);
+            setReauthPassword("");
+            toast.success("Two-factor authentication is disabled.");
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Unable to disable two-factor authentication.");
+        } finally {
+            setChangingTwoFactor(false);
         }
     };
     const passwordInput = (field, label, visible, toggle, placeholder) => (<div>
@@ -269,6 +343,46 @@ export default function Settings() {
             </form>
           </motion.section>
         </div>
+
+        <motion.section initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} className="mt-6 rounded-2xl border border-white/[0.07] bg-[#1b1c29] p-5 sm:p-6">
+          <div className="mb-5 flex items-center gap-3">
+            <div className="rounded-xl bg-emerald-500/10 p-2.5 text-emerald-300"><ShieldCheck size={20}/></div>
+            <div>
+              <h2 className="font-semibold">Two-factor authentication</h2>
+              <p className="mt-0.5 text-xs text-gray-400">Add an email verification code to each sign-in.</p>
+            </div>
+            <span className={`ml-auto rounded-full px-3 py-1 text-xs font-medium ${twoFactorEnabled ? "bg-emerald-500/10 text-emerald-300" : "bg-white/[0.06] text-gray-400"}`}>
+              {twoFactorEnabled ? "Enabled" : "Disabled"}
+            </span>
+          </div>
+          {!emailVerified && <p className="mb-4 rounded-lg border border-amber-500/20 bg-amber-500/10 p-3 text-xs text-amber-200">Verify your email before enabling two-factor authentication.</p>}
+          <div className="mb-4 max-w-md">
+            <label className={labelClass}>Confirm your current password</label>
+            <input
+              type="password"
+              value={reauthPassword}
+              onChange={(event) => setReauthPassword(event.target.value)}
+              autoComplete="current-password"
+              className={inputClass}
+              placeholder="Enter your current password"
+            />
+            <p className="mt-2 text-xs leading-relaxed text-gray-500">
+              Google/GitHub users will be asked to re-authenticate with their provider.
+            </p>
+          </div>
+          {setupPending ? (
+            <form onSubmit={handleConfirmTwoFactorSetup} className="flex max-w-xl flex-col gap-3 sm:flex-row">
+              <input type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={twoFactorOtp} onChange={(event) => setTwoFactorOtp(event.target.value.replace(/\D/g, "").slice(0, 6))} className={`${inputClass} sm:max-w-xs`} placeholder="6-digit email code" aria-label="Two-factor setup code" />
+              <button type="submit" disabled={changingTwoFactor || twoFactorOtp.length !== 6} className="rounded-xl bg-violet-600 px-5 py-3 text-sm font-semibold text-white disabled:opacity-50">{changingTwoFactor ? "Verifying..." : "Confirm and enable"}</button>
+              <button type="button" onClick={handleBeginTwoFactorSetup} disabled={changingTwoFactor || setupResendCountdown > 0} className="rounded-xl border border-white/10 px-4 py-3 text-sm text-gray-300 disabled:opacity-50">{setupResendCountdown > 0 ? `Resend in ${setupResendCountdown}s` : "Resend code"}</button>
+              <button type="button" onClick={() => setSetupPending(false)} className="rounded-xl border border-white/10 px-4 py-3 text-sm text-gray-300">Cancel</button>
+            </form>
+          ) : twoFactorEnabled ? (
+            <button type="button" onClick={handleDisableTwoFactor} disabled={changingTwoFactor} className="rounded-xl border border-rose-400/20 px-5 py-3 text-sm font-semibold text-rose-300 disabled:opacity-50">{changingTwoFactor ? "Updating..." : "Disable two-factor authentication"}</button>
+          ) : (
+            <button type="button" onClick={handleBeginTwoFactorSetup} disabled={changingTwoFactor || !emailVerified} className="rounded-xl bg-violet-600 px-5 py-3 text-sm font-semibold text-white disabled:opacity-50">{changingTwoFactor ? "Sending code..." : "Set up two-factor authentication"}</button>
+          )}
+        </motion.section>
 
         <p className="mt-6 text-center text-xs text-gray-500">
           Your account security matters. Never share your password with anyone.

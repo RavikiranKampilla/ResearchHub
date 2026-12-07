@@ -38,16 +38,23 @@ export default function Calendar() {
         try {
             setLoading(true);
             setError("");
-            const projectList = await projectAPI.getAll();
+            const [projectList, taskResponse] = await Promise.all([
+                projectAPI.getAll(),
+                taskAPI.getAll(),
+            ]);
             setProjects(projectList);
+            const accessibleTasks = Array.isArray(taskResponse?.tasks) ? taskResponse.tasks : taskResponse;
+            const tasksByProject = new Map();
+            accessibleTasks.forEach((task) => {
+                const projectId = asId(task.project);
+                if (!tasksByProject.has(projectId)) tasksByProject.set(projectId, []);
+                tasksByProject.get(projectId).push(task);
+            });
             const results = await Promise.all(projectList.map(async (project) => {
                 const projectId = asId(project);
-                const [tasks, milestoneResult] = await Promise.all([
-                    taskAPI.getAll(projectId).catch(() => []),
-                    milestoneAPI.getAll(projectId).catch(() => null),
-                ]);
+                const milestoneResult = await milestoneAPI.getAll(projectId).catch(() => null);
                 const projectTitle = project.title || project.name || "Untitled project";
-                const taskEvents = tasks.flatMap((task) => {
+                const taskEvents = (tasksByProject.get(projectId) || []).flatMap((task) => {
                     const date = task.deadline || task.dueDate;
                     if (!date || task.status === "completed")
                         return [];
@@ -89,6 +96,8 @@ export default function Calendar() {
             setLoading(false);
         }
     }, []);
+    // This effect starts the async data load; state updates occur in its request lifecycle.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     useEffect(() => { void loadCalendar(); }, [loadCalendar]);
     const filteredEvents = useMemo(() => events.filter((event) => selectedProject === "all" || event.projectId === selectedProject), [events, selectedProject]);
     const calendarDays = useMemo(() => {

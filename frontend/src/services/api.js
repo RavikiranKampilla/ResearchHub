@@ -1,6 +1,6 @@
 const API_BASE_URL = (import.meta.env.VITE_API_URL || "http://localhost:5000/api").replace(/\/$/, "");
 const TOKEN_KEY = "researchhub_token";
-const getToken = () => sessionStorage.getItem(TOKEN_KEY);
+const getToken = () => sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY);
 const saveToken = (token) => sessionStorage.setItem(TOKEN_KEY, token);
 const clearToken = () => {
     sessionStorage.removeItem(TOKEN_KEY);
@@ -77,29 +77,19 @@ const unwrapList = (value, ...keys) => {
     return [];
 };
 export const authAPI = {
-    register: async (data) => {
-        return apiRequest("/auth/register", { method: "POST", body: JSON.stringify(data) });
-    },
-    login: async (data) => {
-        const response = await apiRequest("/auth/login", { method: "POST", body: JSON.stringify(data) });
-        return response;
-    },
-    verifyLoginOtp: async (email, otp) => {
-        const response = await apiRequest("/auth/login/verify-otp", { method: "POST", body: JSON.stringify({ email, otp }) });
-        if (response?.token) saveToken(response.token);
-        return response;
-    },
-    resendLoginOtp: (email) => apiRequest("/auth/login/resend-otp", { method: "POST", body: JSON.stringify({ email }) }),
-    verifyRegistrationOtp: async (email, otp) => {
-        const response = await apiRequest("/auth/register/verify-otp", { method: "POST", body: JSON.stringify({ email, otp }) });
-        if (response?.token) saveToken(response.token);
-        return response;
-    },
-    resendRegistrationOtp: (email) => apiRequest("/auth/register/resend-otp", { method: "POST", body: JSON.stringify({ email }) }),
-    forgotPassword: (email) => apiRequest("/auth/forgot-password", { method: "POST", body: JSON.stringify({ email }) }),
-    resetPassword: (email, otp, password) => apiRequest("/auth/reset-password", {
+    register: (data) => apiRequest("/auth/register", { method: "POST", body: JSON.stringify(data) }),
+    migrateLegacyPasswordLogin: (data) => apiRequest("/auth/migrate-legacy-login", {
         method: "POST",
-        body: JSON.stringify({ email, otp, password }),
+        body: JSON.stringify(data),
+    }),
+    verifyLoginOtp: async (challengeToken, otp) => {
+        const response = await apiRequest("/auth/login/verify-otp", { method: "POST", body: JSON.stringify({ challengeToken, otp }) });
+        if (response?.token) saveToken(response.token);
+        return response;
+    },
+    resendLoginOtp: (challengeToken) => apiRequest("/auth/login/resend-otp", {
+        method: "POST",
+        body: JSON.stringify({ challengeToken }),
     }),
     getCurrentUser: async () => {
         const response = await apiRequest("/auth/me");
@@ -111,6 +101,27 @@ export const authAPI = {
         const response = await apiRequest("/auth/firebase", {
             method: "POST",
             body: JSON.stringify(credentials),
+        });
+        if (response?.token) saveToken(response.token);
+        return response;
+    },
+    getTwoFactorStatus: () => apiRequest("/auth/security/2fa"),
+    beginTwoFactorSetup: (idToken) => apiRequest("/auth/security/2fa/setup", {
+        method: "POST",
+        body: JSON.stringify({ idToken }),
+    }),
+    confirmTwoFactorSetup: async (otp) => {
+        const response = await apiRequest("/auth/security/2fa/setup/verify", {
+            method: "POST",
+            body: JSON.stringify({ otp }),
+        });
+        if (response?.token) saveToken(response.token);
+        return response;
+    },
+    disableTwoFactor: async (idToken) => {
+        const response = await apiRequest("/auth/security/2fa/disable", {
+            method: "POST",
+            body: JSON.stringify({ idToken }),
         });
         if (response?.token) saveToken(response.token);
         return response;
@@ -219,6 +230,7 @@ export const projectAPI = {
         const result = await apiRequest("/projects");
         return unwrapList(result, "projects").map(normalizeProject);
     },
+    getSummary: () => apiRequest("/projects/summary"),
     create: async (project) => {
         const result = await apiRequest("/projects", {
             method: "POST",
@@ -250,7 +262,10 @@ export const milestoneAPI = {
     }),
 };
 export const taskAPI = {
-    getAll: async (projectId) => unwrapList(await apiRequest(`/tasks/project/${projectId}`), "tasks").map((t) => ({ ...t, id: idOf(t) })),
+    getAll: async (projectId) => unwrapList(
+        await apiRequest(projectId ? `/tasks/project/${encodeURIComponent(projectId)}` : "/tasks"),
+        "tasks",
+    ).map((t) => ({ ...t, id: idOf(t) })),
     create: async (task, projectId) => {
         const id = projectId || task.project;
         if (!id)

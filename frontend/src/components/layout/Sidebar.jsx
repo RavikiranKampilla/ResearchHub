@@ -1,4 +1,4 @@
-import { LayoutDashboard, FolderKanban, Users, ListTodo, FileText, Database, BookOpen, MessageSquare, BarChart3, Settings, UserCog, FolderCog, UsersRound, Activity, CalendarDays, Search, Sparkles, GraduationCap, Bell } from "lucide-react";
+import { LayoutDashboard, FolderKanban, Users, ListTodo, FileText, Database, BookOpen, MessageSquare, BarChart3, UserCog, FolderCog, UsersRound, Activity, CalendarDays, Search, Sparkles, GraduationCap, Bell } from "lucide-react";
 import { useAuth } from "../../context/AuthContext.jsx";
 const navigation = [
     {
@@ -108,13 +108,7 @@ export default function Sidebar({ activePage, onNavigate }) {
           </div>)}
       </nav>
 
-      <div className="shrink-0 border-t border-white/[0.12] pt-3">
-        <button type="button" onClick={() => onNavigate("Settings")} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-[13px] font-medium transition ${activePage === "Settings"
-            ? "bg-white/[0.1] text-white"
-            : "text-blue-50/80 hover:bg-white/[0.08] hover:text-white"}`}>
-          <Settings size={18}/>
-          Settings
-        </button>
+      <div className="shrink-0 pt-3">
         <div className="mt-3 flex items-center gap-2 border-t border-white/[0.12] px-3 pt-4 text-[11px] text-blue-100/65">
           <span className="h-2 w-2 rounded-full bg-emerald-400"/>
           Workspace online

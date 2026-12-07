@@ -7,6 +7,7 @@ const { protect } = require("../middleware/authMiddleware");
 const {
     createTask,
     getProjectTasks,
+    getAccessibleTasks,
     getTaskById,
     updateTask,
     deleteTask,
@@ -14,6 +15,8 @@ const {
 } = require("../controllers/taskController");
 
 router.use(protect);
+
+router.get("/", getAccessibleTasks);
 
 // Project tasks
 router.post("/project/:projectId", createTask);

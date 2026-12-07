@@ -116,6 +116,10 @@ function AppContent() {
     sessionError,
     pendingLoginEmail,
     pendingLoginProvider,
+    pendingEmailVerification,
+    resendEmailVerification,
+    completeEmailVerification,
+    cancelEmailVerification,
     pendingGitHubAccount,
     pendingSocialRoleSelection,
     pendingSocialRoleEmail,
@@ -126,8 +130,6 @@ function AppContent() {
     resendLoginOtp,
     register,
     pendingRegistrationEmail,
-    verifyRegistrationOtp,
-    resendRegistrationOtp,
     forgotPassword,
     resetPassword,
     completeSocialRegistration,
@@ -137,9 +139,14 @@ function AppContent() {
     logout,
   } = useAuth();
   const [activePage, setActivePage] = useState("Overview");
-  const [authPage, setAuthPage] = useState("Login");
+  const [authPage, setAuthPage] = useState(() => (
+    new URLSearchParams(window.location.search).get("mode") === "resetPassword"
+      ? "Reset Password"
+      : "Login"
+  ));
   const [publicPage, setPublicPage] = useState("Research Search");
-  const [resetEmail, setResetEmail] = useState("");
+  const [researchQuery, setResearchQuery] = useState("");
+  const [resetCode] = useState(() => new URLSearchParams(window.location.search).get("oobCode") || "");
   const [createProjectOnOpen, setCreateProjectOnOpen] = useState(false);
   const canOpenPage = (page) => {
     const allowedRoles = PAGE_ACCESS[page];
@@ -147,7 +154,14 @@ function AppContent() {
   };
   const handleNavigate = (page) => {
     setActivePage(canOpenPage(page) ? page : "Overview");
+    if (page !== "Research Search") setResearchQuery("");
     setCreateProjectOnOpen(false);
+  };
+  const handleSearchResearch = (query) => {
+    const trimmedQuery = query.trim();
+    if (!trimmedQuery) return;
+    setResearchQuery(trimmedQuery);
+    handleNavigate("Research Search");
   };
   const handleCreateProject = () => {
     setActivePage("My Projects");
@@ -179,8 +193,10 @@ function AppContent() {
           onRegister={register}
           onNavigate={setAuthPage}
           pendingRegistrationEmail={pendingRegistrationEmail}
-          onVerifyRegistrationOtp={verifyRegistrationOtp}
-          onResendRegistrationOtp={resendRegistrationOtp}
+          pendingEmailVerification={pendingEmailVerification}
+          onResendVerification={resendEmailVerification}
+          onConfirmVerification={completeEmailVerification}
+          onCancelVerification={cancelEmailVerification}
         />
       );
     }
@@ -190,10 +206,6 @@ function AppContent() {
         <ForgotPassword
           onNavigate={setAuthPage}
           onForgotPassword={forgotPassword}
-          onContinue={(email) => {
-            setResetEmail(email);
-            setAuthPage("Reset Password");
-          }}
         />
       );
     }
@@ -201,7 +213,7 @@ function AppContent() {
     if (authPage === "Reset Password") {
       return (
         <ResetPassword
-          initialEmail={resetEmail}
+          actionCode={resetCode}
           onNavigate={setAuthPage}
           onResetPassword={resetPassword}
         />
@@ -220,6 +232,10 @@ function AppContent() {
         onResendOtp={resendLoginOtp}
         pendingLoginEmail={pendingLoginEmail}
         pendingLoginProvider={pendingLoginProvider}
+        pendingEmailVerification={pendingEmailVerification}
+        onResendEmailVerification={resendEmailVerification}
+        onConfirmEmailVerification={completeEmailVerification}
+        onCancelEmailVerification={cancelEmailVerification}
         pendingSocialRoleSelection={pendingSocialRoleSelection}
         pendingSocialRoleEmail={pendingSocialRoleEmail}
         onCompleteSocialRegistration={completeSocialRegistration}
@@ -250,7 +266,7 @@ function AppContent() {
       case "Calendar": return <Calendar />;
       case "Activity": return <Activity />;
       case "AI Assistant": return <AIAssistant />;
-      case "Research Search": return <ResearchSearch />;
+      case "Research Search": return <ResearchSearch key={researchQuery} initialQuery={researchQuery} />;
       case "Literature Review": return <LiteratureReview />;
       case "Discussions": return <Discussions />;
       case "Notifications": return <Notifications />;
@@ -275,6 +291,7 @@ function AppContent() {
     <MainLayout
       activePage={activePage}
       onNavigate={handleNavigate}
+      onSearchResearch={handleSearchResearch}
       onLogout={logout}
       profile={user}
     >

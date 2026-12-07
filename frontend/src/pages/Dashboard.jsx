@@ -96,65 +96,115 @@ export default function Dashboard({ onNavigate, onCreateProject, role: assignedR
   const [documents, setDocuments] = useState([]);
   const [datasets, setDatasets] = useState([]);
   const [adminOverview, setAdminOverview] = useState(null);
+  const [projectSummary, setProjectSummary] = useState(null);
   const [failedSections, setFailedSections] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [sectionLoading, setSectionLoading] = useState({
+    projects: true,
+    summary: true,
+    tasks: true,
+    documents: true,
+    datasets: true,
+    admin: true,
+  });
   const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
     let active = true;
 
     async function loadDashboard() {
-      setLoading(true);
       setLoadError("");
       setFailedSections([]);
+      setSectionLoading({
+        projects: true,
+        summary: true,
+        tasks: true,
+        documents: true,
+        datasets: true,
+        admin: role === "Admin",
+      });
 
-      try {
-        const projectResult = await projectAPI.getAll();
-        const projectList = list(projectResult, "projects");
+      const markFailed = (section) => {
+        setFailedSections((current) => current.includes(section) ? current : [...current, section]);
+        setLoadError((current) => current || `Some ${section} could not be loaded.`);
+      };
+      const projectsPromise = projectAPI.getAll()
+        .then((response) => {
+          const projectList = list(response, "projects");
+          if (active) {
+            setProjects(projectList);
+            setSectionLoading((current) => ({ ...current, projects: false }));
+          }
+          return projectList;
+        })
+        .catch(() => {
+          if (active) {
+            setSectionLoading((current) => ({ ...current, projects: false }));
+            markFailed("projects");
+          }
+          return null;
+        });
+      const summaryPromise = projectAPI.getSummary()
+        .then((summary) => {
+          if (active) {
+            setProjectSummary(summary);
+            setSectionLoading((current) => ({ ...current, summary: false }));
+          }
+        })
+        .catch(() => {
+          if (active) {
+            setSectionLoading((current) => ({ ...current, summary: false }));
+            markFailed("project summary");
+          }
+        });
+      const tasksPromise = taskAPI.getAll()
+        .then((response) => {
+          if (active) {
+            setTasks(list(response, "tasks"));
+            setSectionLoading((current) => ({ ...current, tasks: false }));
+          }
+        })
+        .catch(() => {
+          if (active) {
+            setSectionLoading((current) => ({ ...current, tasks: false }));
+            markFailed("tasks");
+          }
+        });
+      const adminPromise = role === "Admin"
+        ? adminAPI.getDashboard()
+          .then((response) => {
+            if (active) {
+              setAdminOverview(response?.overview || null);
+              setSectionLoading((current) => ({ ...current, admin: false }));
+            }
+          })
+          .catch(() => {
+            if (active) {
+              setSectionLoading((current) => ({ ...current, admin: false }));
+              markFailed("admin overview");
+            }
+          })
+        : Promise.resolve();
+      const resourcesPromise = projectsPromise.then(async (projectList) => {
         if (!active) return;
-
-        setProjects(projectList);
+        if (!projectList) {
+          setSectionLoading((current) => ({ ...current, documents: false, datasets: false }));
+          markFailed("documents");
+          markFailed("datasets");
+          return;
+        }
         const projectIds = projectList.map(idOf).filter(Boolean);
-        const results = await Promise.allSettled([
-          loadProjectResources(taskAPI, "tasks", projectIds),
+        const [documentResult, datasetResult] = await Promise.all([
           loadProjectResources(documentAPI, "documents", projectIds),
           loadProjectResources(datasetAPI, "datasets", projectIds),
-          role === "Admin" ? adminAPI.getDashboard() : Promise.resolve(null),
         ]);
-
         if (!active) return;
-        const [taskResponse, documentResponse, datasetResponse, adminResponse] = results;
-        const taskResult = taskResponse.status === "fulfilled" ? taskResponse.value : { items: [], failed: true };
-        const documentResult = documentResponse.status === "fulfilled" ? documentResponse.value : { items: [], failed: true };
-        const datasetResult = datasetResponse.status === "fulfilled" ? datasetResponse.value : { items: [], failed: true };
-        const adminResult = adminResponse.status === "fulfilled" ? adminResponse.value : null;
-        setTasks(taskResult.items);
         setDocuments(documentResult.items);
         setDatasets(datasetResult.items);
-        setAdminOverview(adminResult?.overview || null);
-
-        const failedSections = [
-          taskResult.failed && "tasks",
-          documentResult.failed && "documents",
-          datasetResult.failed && "datasets",
-          role === "Admin" && adminResponse.status === "rejected" && "admin overview",
-        ].filter(Boolean);
-        setFailedSections(failedSections);
-        if (failedSections.length) {
-          setLoadError(`Some ${failedSections.join(", ")} could not be loaded.`);
-        }
-      } catch (error) {
-        if (active) {
-          setFailedSections(["projects", "tasks", "documents", "datasets", "admin overview"]);
-          setLoadError(
-            error instanceof Error
-              ? error.message
-              : "Dashboard data could not be loaded."
-          );
-        }
-      } finally {
-        if (active) setLoading(false);
-      }
+        setSectionLoading((current) => ({ ...current, documents: false, datasets: false }));
+        if (documentResult.failed) markFailed("documents");
+        if (datasetResult.failed) markFailed("datasets");
+      });
+      await Promise.all([projectsPromise, summaryPromise, tasksPromise, adminPromise, resourcesPromise]);
     }
 
     void loadDashboard();
@@ -197,31 +247,30 @@ export default function Dashboard({ onNavigate, onCreateProject, role: assignedR
 
   const statsByRole = {
     Researcher: [
-      { title: "Total projects", value: failedSections.includes("projects") ? null : projects.length, description: "Your research projects", page: "My Projects" },
-      { title: "Active projects", value: failedSections.includes("projects") ? null : activeProjects.length, description: "Currently in progress", page: "My Projects" },
-      { title: "Completed projects", value: failedSections.includes("projects") ? null : completedProjects.length, description: "Successfully completed", page: "My Projects" },
+      { title: "Total projects", value: failedSections.includes("project summary") ? projects.length : projectSummary?.totalProjects, loading: sectionLoading.summary && sectionLoading.projects, description: "Your research projects", page: "My Projects" },
+      { title: "Active projects", value: failedSections.includes("project summary") ? activeProjects.length : projectSummary?.activeProjects, loading: sectionLoading.summary && sectionLoading.projects, description: "Currently in progress", page: "My Projects" },
+      { title: "Completed projects", value: failedSections.includes("projects") ? null : completedProjects.length, loading: sectionLoading.projects, description: "Successfully completed", page: "My Projects" },
       { title: "Account role", value: role, description: "Your workspace access", page: "My Profile" },
     ],
     "Team Leader": [
-      { title: "Active Projects", value: failedSections.includes("projects") ? null : activeProjects.length, description: "Projects currently underway", page: "My Projects" },
-      { title: "Open Tasks", value: failedSections.includes("tasks") ? null : pendingTasks.length, description: "Work that still needs attention", page: "My Tasks" },
-      { title: "Collaborators", value: failedSections.includes("projects") ? null : collaboratorIds.size, description: "Researchers across your projects", page: "Teams" },
-      { title: "Datasets", value: failedSections.includes("datasets") ? null : datasets.length, description: "Research datasets shared with your teams", page: "Datasets" },
+      { title: "Active Projects", value: failedSections.includes("project summary") ? activeProjects.length : projectSummary?.activeProjects, loading: sectionLoading.summary && sectionLoading.projects, description: "Projects currently underway", page: "My Projects" },
+      { title: "Open Tasks", value: failedSections.includes("tasks") ? null : pendingTasks.length, loading: sectionLoading.tasks, description: "Work that still needs attention", page: "My Tasks" },
+      { title: "Collaborators", value: failedSections.includes("projects") ? null : collaboratorIds.size, loading: sectionLoading.projects, description: "Researchers across your projects", page: "Teams" },
+      { title: "Datasets", value: failedSections.includes("datasets") ? null : datasets.length, loading: sectionLoading.datasets, description: "Research datasets shared with your teams", page: "Datasets" },
     ],
     Professor: [
-      { title: "Research Projects", value: failedSections.includes("projects") ? null : activeProjects.length, description: "Active projects in your workspace", page: "My Projects" },
-      { title: "Researchers", value: failedSections.includes("projects") ? null : collaboratorIds.size, description: "Collaborators across active projects", page: "Teams" },
-      { title: "Papers & Documents", value: failedSections.includes("documents") ? null : documents.length, description: "Research content available to review", page: "Documents" },
-      { title: "Open Milestones", value: failedSections.includes("projects") ? null : milestoneCount, description: "Project milestones not yet completed", page: "Calendar" },
+      { title: "Research Projects", value: failedSections.includes("project summary") ? activeProjects.length : projectSummary?.activeProjects, loading: sectionLoading.summary && sectionLoading.projects, description: "Active projects in your workspace", page: "My Projects" },
+      { title: "Researchers", value: failedSections.includes("projects") ? null : collaboratorIds.size, loading: sectionLoading.projects, description: "Collaborators across active projects", page: "Teams" },
+      { title: "Papers & Documents", value: failedSections.includes("documents") ? null : documents.length, loading: sectionLoading.documents, description: "Research content available to review", page: "Documents" },
+      { title: "Open Milestones", value: failedSections.includes("projects") ? null : milestoneCount, loading: sectionLoading.projects, description: "Project milestones not yet completed", page: "Calendar" },
     ],
     Admin: [
-      { title: "Platform Users", value: adminOverview?.totalUsers ?? null, description: "Registered platform accounts", page: "User Management" },
-      { title: "Research Projects", value: adminOverview?.totalProjects ?? null, description: "Projects across the platform", page: "Project Management" },
-      { title: "Research Documents", value: adminOverview?.totalDocuments ?? null, description: "Shared documents on the platform", page: "Document Management" },
-      { title: "Pending Invitations", value: adminOverview?.pendingInvitations ?? null, description: "Invitations awaiting a response", page: "Team Management" },
+      { title: "Platform Users", value: adminOverview?.totalUsers ?? null, loading: sectionLoading.admin, description: "Registered platform accounts", page: "User Management" },
+      { title: "Research Projects", value: adminOverview?.totalProjects ?? null, loading: sectionLoading.admin, description: "Projects across the platform", page: "Project Management" },
+      { title: "Research Documents", value: adminOverview?.totalDocuments ?? null, loading: sectionLoading.admin, description: "Shared documents on the platform", page: "Document Management" },
+      { title: "Pending Invitations", value: adminOverview?.pendingInvitations ?? null, loading: sectionLoading.admin, description: "Invitations awaiting a response", page: "Team Management" },
     ],
   };
-
   return (
     <div className="mx-auto max-w-[1600px] p-4 sm:p-5 md:p-7 xl:p-8">
       <WelcomeSection
@@ -234,7 +283,7 @@ export default function Dashboard({ onNavigate, onCreateProject, role: assignedR
         </div>
       )}
       <StatsGrid
-        loading={loading}
+        loading={false}
         stats={statsByRole[role] || []}
         onNavigate={onNavigate}
       />
@@ -242,7 +291,7 @@ export default function Dashboard({ onNavigate, onCreateProject, role: assignedR
         <div className="min-w-0 xl:col-span-3">
           <ProjectOverview
             projects={projects}
-            loading={loading}
+            loading={sectionLoading.projects}
             onViewAll={() => onNavigate("My Projects")}
             onCreateProject={onCreateProject}
           />

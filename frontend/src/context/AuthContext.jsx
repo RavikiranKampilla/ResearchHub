@@ -1,9 +1,17 @@
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { signOut as firebaseSignOut } from "firebase/auth";
 import {
   auth,
+  getFirebaseAuthErrorMessage,
+  loginWithEmail,
+  loginWithLegacyCustomToken,
+  refreshFirebaseUser,
+  registerWithEmail,
+  sendPasswordReset,
+  sendVerificationEmail,
   signInWithGitHub,
   signInWithGoogle,
+  applyPasswordReset,
 } from "../firebase/firebase.js";
 import { authAPI } from "../services/api.js";
 
@@ -23,6 +31,9 @@ const normalizeUser = (user) => {
   return { ...user, role: normalizedRole || "Researcher" };
 };
 
+const getErrorCode = (error) =>
+  typeof error === "object" && error && "code" in error ? String(error.code) : "";
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [isLoading, setIsLoading] = useState(() => Boolean(
@@ -31,7 +42,10 @@ export function AuthProvider({ children }) {
   const [sessionError, setSessionError] = useState("");
   const [pendingLoginEmail, setPendingLoginEmail] = useState(null);
   const [pendingLoginProvider, setPendingLoginProvider] = useState(null);
+  const [pendingEmailVerification, setPendingEmailVerification] = useState(false);
   const [pendingRegistrationEmail, setPendingRegistrationEmail] = useState(null);
+  const [pendingRegistrationData, setPendingRegistrationData] = useState(null);
+  const [pendingChallengeToken, setPendingChallengeToken] = useState(null);
   const [pendingSocialAuth, setPendingSocialAuth] = useState(null);
 
   useEffect(() => {
@@ -39,7 +53,9 @@ export function AuthProvider({ children }) {
     const storedToken = sessionStorage.getItem("researchhub_token")
       || localStorage.getItem("researchhub_token");
 
-    if (!storedToken) return undefined;
+    if (!storedToken) {
+      return undefined;
+    }
 
     authAPI.getCurrentUser()
       .then((currentUser) => {
@@ -60,13 +76,64 @@ export function AuthProvider({ children }) {
     return () => { active = false; };
   }, []);
 
-  const value = useMemo(() => ({
+  const clearLoginState = () => {
+    setPendingLoginEmail(null);
+    setPendingLoginProvider(null);
+    setPendingEmailVerification(false);
+    setPendingChallengeToken(null);
+  };
+
+  const finishFirebaseLogin = async (firebaseUser, provider, githubAccessToken, role) => {
+    const response = await authAPI.firebaseLogin({
+      idToken: await firebaseUser.getIdToken(),
+      ...(githubAccessToken ? { githubAccessToken } : {}),
+      ...(role ? { role } : {}),
+    });
+
+    if (response.requiresEmailVerification) {
+      setPendingEmailVerification(true);
+      setPendingLoginEmail(response.email || firebaseUser.email || null);
+      setPendingLoginProvider(provider);
+      return response;
+    }
+    if (response.requiresRoleSelection) {
+      setPendingSocialAuth({
+        idToken: await firebaseUser.getIdToken(),
+        ...(githubAccessToken ? { githubAccessToken } : {}),
+        provider,
+        email: response.email || "",
+      });
+      return response;
+    }
+    if (response.requiresOtp) {
+      if (!response.challengeToken || !response.email) {
+        throw new Error(response.message || "Unable to start two-factor verification.");
+      }
+      setPendingChallengeToken(response.challengeToken);
+      setPendingLoginEmail(response.email);
+      setPendingLoginProvider(provider);
+      return response;
+    }
+    if (!response.token || !response.user) {
+      throw new Error(response.message || "Unable to complete sign-in.");
+    }
+    setUser(normalizeUser(response.user));
+    setSessionError("");
+    clearLoginState();
+    setPendingRegistrationEmail(null);
+    setPendingRegistrationData(null);
+    setPendingSocialAuth(null);
+    return response;
+  };
+
+  const value = {
     user,
     isAuthenticated: Boolean(user),
     isLoading,
     sessionError,
     pendingLoginEmail,
     pendingLoginProvider,
+    pendingEmailVerification,
     pendingRegistrationEmail,
     pendingGitHubAccount: null,
     pendingSocialRoleSelection: Boolean(pendingSocialAuth),
@@ -76,112 +143,157 @@ export function AuthProvider({ children }) {
     can: () => Boolean(user),
     updateUser: (updates) => setUser((current) => current ? { ...current, ...updates } : current),
     login: async (email, password) => {
-      const result = await authAPI.login({ email, password });
-      setPendingLoginEmail(result.email || email);
-      setPendingLoginProvider("email");
-      setSessionError("");
-      return result;
-    },
-    verifyLoginOtp: async (email, otp) => {
-      const result = await authAPI.verifyLoginOtp(email, otp);
-      if (!result.token) throw new Error("The server did not issue an authentication token.");
-      setUser(normalizeUser(result.user));
-      setPendingLoginEmail(null);
-      setPendingLoginProvider(null);
-      return result;
-    },
-    resendLoginOtp: authAPI.resendLoginOtp,
-    register: async (data) => {
-      const result = await authAPI.register(data);
-      setPendingRegistrationEmail(result.email || data.email);
-      return result;
-    },
-    verifyRegistrationOtp: async (email, otp) => {
-      const result = await authAPI.verifyRegistrationOtp(email, otp);
-      if (!result.token) throw new Error("The server did not issue an authentication token.");
-      setUser(normalizeUser(result.user));
-      setPendingRegistrationEmail(null);
-      return result;
-    },
-    resendRegistrationOtp: authAPI.resendRegistrationOtp,
-    forgotPassword: authAPI.forgotPassword,
-    resetPassword: authAPI.resetPassword,
-    loginWithGoogle: async () => {
-      const { idToken } = await signInWithGoogle();
-      const result = await authAPI.firebaseLogin({ idToken });
-      if (result.requiresRoleSelection) {
-        setPendingSocialAuth({ idToken, provider: "google", email: result.email || "" });
-        return result;
+      authAPI.logout();
+      setUser(null);
+      clearLoginState();
+      let firebaseUser;
+      try {
+        firebaseUser = (await loginWithEmail(email, password)).user;
+      } catch (error) {
+        if (!["auth/user-not-found", "auth/invalid-credential"].includes(getErrorCode(error))) {
+          throw new Error(getFirebaseAuthErrorMessage(error), { cause: error });
+        }
+        try {
+          const { customToken } = await authAPI.migrateLegacyPasswordLogin({ email, password });
+          firebaseUser = (await loginWithLegacyCustomToken(customToken)).user;
+        } catch (migrationError) {
+          throw new Error(getFirebaseAuthErrorMessage(migrationError), { cause: migrationError });
+        }
       }
-      if (!result.token) throw new Error("The server did not issue an authentication token.");
-      setUser(normalizeUser(result.user));
+      if (!firebaseUser.emailVerified) {
+        setPendingLoginEmail(firebaseUser.email);
+        setPendingLoginProvider("password");
+        setPendingEmailVerification(true);
+        return;
+      }
+      try {
+        await finishFirebaseLogin(firebaseUser, "password");
+      } catch (error) {
+        throw new Error(getFirebaseAuthErrorMessage(error), { cause: error });
+      }
+    },
+    loginWithGoogle: async () => {
+      authAPI.logout();
+      setUser(null);
+      clearLoginState();
       setPendingSocialAuth(null);
-      return result;
+      const { user: firebaseUser } = await signInWithGoogle();
+      await finishFirebaseLogin(firebaseUser, "google");
     },
     loginWithGitHub: async () => {
-      const { idToken, githubAccessToken } = await signInWithGitHub();
-      const result = await authAPI.firebaseLogin({
-        idToken,
-        githubAccessToken,
-      });
-      if (result.requiresRoleSelection) {
-        setPendingSocialAuth({
-          idToken,
-          githubAccessToken,
-          provider: "github",
-          email: result.email || "",
-        });
-        return result;
-      }
-      if (!result.token) throw new Error("The server did not issue an authentication token.");
-      setUser(normalizeUser(result.user));
+      authAPI.logout();
+      setUser(null);
+      clearLoginState();
       setPendingSocialAuth(null);
-      return result;
+      const { user: firebaseUser, githubAccessToken } = await signInWithGitHub();
+      await finishFirebaseLogin(firebaseUser, "github", githubAccessToken);
     },
     completeSocialRegistration: async (role) => {
-      if (!pendingSocialAuth) {
-        throw new Error("Your social sign-up has expired. Please start again.");
-      }
-      const result = await authAPI.firebaseLogin({
+      if (!pendingSocialAuth) throw new Error("Your social sign-up has expired. Please start again.");
+      const response = await authAPI.firebaseLogin({
         idToken: pendingSocialAuth.idToken,
         githubAccessToken: pendingSocialAuth.githubAccessToken,
         role,
       });
-      if (!result.token) throw new Error("The server did not issue an authentication token.");
-      setUser(normalizeUser(result.user));
+      if (response.requiresOtp) {
+        setPendingSocialAuth(null);
+        setPendingChallengeToken(response.challengeToken);
+        setPendingLoginEmail(response.email);
+        setPendingLoginProvider(pendingSocialAuth.provider);
+        return;
+      }
+      if (!response.token || !response.user) {
+        throw new Error(response.message || "Unable to complete registration.");
+      }
+      setUser(normalizeUser(response.user));
       setPendingSocialAuth(null);
-      return result;
     },
     cancelSocialRegistration: async () => {
       setPendingSocialAuth(null);
       if (auth) await firebaseSignOut(auth);
     },
     confirmGitHubLogin: async () => {},
-    cancelGitHubLogin: async () => {},
-    sendRegistrationOtp: authAPI.resendRegistrationOtp,
+    cancelGitHubLogin: async () => {
+      if (auth) await firebaseSignOut(auth);
+      clearLoginState();
+    },
+    verifyLoginOtp: async (_email, otp) => {
+      if (!pendingChallengeToken) throw new Error("Your verification challenge has expired. Please sign in again.");
+      const result = await authAPI.verifyLoginOtp(pendingChallengeToken, otp);
+      if (!result.token || !result.user) throw new Error("The server did not issue an authentication token.");
+      setUser(normalizeUser(result.user));
+      clearLoginState();
+      setPendingSocialAuth(null);
+    },
+    resendLoginOtp: async () => {
+      if (!pendingChallengeToken) throw new Error("Your verification challenge has expired. Please sign in again.");
+      const result = await authAPI.resendLoginOtp(pendingChallengeToken);
+      if (!result.challengeToken) throw new Error("Unable to resend the verification code.");
+      setPendingChallengeToken(result.challengeToken);
+    },
+    resendEmailVerification: async () => {
+      const firebaseUser = auth?.currentUser;
+      if (!firebaseUser || firebaseUser.emailVerified) throw new Error("There is no pending email verification.");
+      await sendVerificationEmail(firebaseUser);
+    },
+    completeEmailVerification: async () => {
+      const firebaseUser = auth?.currentUser;
+      if (!firebaseUser) throw new Error("Your verification session has expired. Please sign in again.");
+      await refreshFirebaseUser(firebaseUser);
+      if (!firebaseUser.emailVerified) throw new Error("Verify your email using the link we sent, then try again.");
+      if (pendingRegistrationData) {
+        await authAPI.register({
+          ...pendingRegistrationData,
+          idToken: await firebaseUser.getIdToken(true),
+        });
+      }
+      setPendingEmailVerification(false);
+      setPendingRegistrationEmail(null);
+      setPendingRegistrationData(null);
+      await finishFirebaseLogin(firebaseUser, pendingLoginProvider || "password");
+    },
+    cancelEmailVerification: async () => {
+      clearLoginState();
+      setPendingRegistrationEmail(null);
+      setPendingRegistrationData(null);
+      if (auth) await firebaseSignOut(auth);
+    },
+    register: async (data) => {
+      authAPI.logout();
+      const credential = await registerWithEmail(data.email.trim(), data.password);
+      const registrationData = {
+        name: data.name.trim(),
+        email: data.email.trim(),
+        institution: data.institution.trim(),
+        role: data.role,
+      };
+      setPendingRegistrationData(registrationData);
+      setPendingRegistrationEmail(credential.user.email);
+      setPendingLoginEmail(credential.user.email);
+      setPendingLoginProvider("password");
+      setPendingEmailVerification(true);
+      await sendVerificationEmail(credential.user);
+      await authAPI.register({
+        ...registrationData,
+        idToken: await credential.user.getIdToken(),
+      });
+    },
+    forgotPassword: async (email) => sendPasswordReset(email.trim()),
+    resetPassword: async (code, password) => applyPasswordReset(code, password),
     logout: async () => {
       authAPI.logout();
       setUser(null);
-      setPendingLoginEmail(null);
-      setPendingLoginProvider(null);
+      setPendingRegistrationData(null);
       setPendingRegistrationEmail(null);
       setPendingSocialAuth(null);
+      clearLoginState();
       if (auth) await firebaseSignOut(auth);
     },
-  }), [
-    user,
-    isLoading,
-    sessionError,
-    pendingLoginEmail,
-    pendingLoginProvider,
-    pendingRegistrationEmail,
-    pendingSocialAuth,
-  ]);
+  };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
-// Context providers and hooks are intentionally co-located in this module.
 // eslint-disable-next-line react-refresh/only-export-components
 export function useAuth() {
   const context = useContext(AuthContext);

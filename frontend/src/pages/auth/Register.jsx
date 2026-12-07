@@ -6,8 +6,10 @@ export default function Register({
   onRegister,
   onNavigate,
   pendingRegistrationEmail,
-  onVerifyRegistrationOtp,
-  onResendRegistrationOtp,
+  pendingEmailVerification,
+  onResendVerification,
+  onConfirmVerification,
+  onCancelVerification,
 }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -15,16 +17,15 @@ export default function Register({
   const [role, setRole] = useState("Researcher");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [otp, setOtp] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [countdown, setCountdown] = useState(60);
 
   useEffect(() => {
-    if (!pendingRegistrationEmail || countdown <= 0) return undefined;
+    if (!pendingRegistrationEmail || !pendingEmailVerification || countdown <= 0) return undefined;
     const timer = window.setTimeout(() => setCountdown((value) => value - 1), 1000);
     return () => window.clearTimeout(timer);
-  }, [pendingRegistrationEmail, countdown]);
+  }, [pendingRegistrationEmail, pendingEmailVerification, countdown]);
 
   const submit = async (event) => {
     event.preventDefault();
@@ -58,16 +59,11 @@ export default function Register({
     }
   };
 
-  const verifyOtp = async (event) => {
-    event.preventDefault();
+  const confirmVerification = async () => {
     setError("");
-    if (!/^\d{6}$/.test(otp)) {
-      setError("Enter the complete 6-digit verification code.");
-      return;
-    }
     try {
       setBusy(true);
-      await onVerifyRegistrationOtp(pendingRegistrationEmail, otp);
+      await onConfirmVerification();
     } catch (verifyError) {
       setError(verifyError instanceof Error ? verifyError.message : "Unable to verify your email.");
     } finally {
@@ -79,9 +75,8 @@ export default function Register({
     setError("");
     try {
       setBusy(true);
-      await onResendRegistrationOtp(pendingRegistrationEmail);
+    await onResendVerification();
       setCountdown(60);
-      setOtp("");
     } catch (resendError) {
       setError(resendError instanceof Error ? resendError.message : "Unable to resend the code.");
     } finally {
@@ -89,38 +84,28 @@ export default function Register({
     }
   };
 
-  if (pendingRegistrationEmail) {
+  if (pendingRegistrationEmail && pendingEmailVerification) {
     return (
       <AuthLayout title="Verify your email" subtitle="Confirm your email address to activate your ResearchHub account.">
-        <form onSubmit={verifyOtp} className="space-y-5">
+        <div className="space-y-5">
           <div className="text-center">
             <ShieldCheck size={30} className="mx-auto text-violet-400" />
-            <p className="mt-3 text-sm text-gray-400">Enter the 6-digit code sent to</p>
+            <p className="mt-3 text-sm text-gray-400">A verification link was sent to</p>
             <p className="mt-1 break-all text-sm font-medium text-violet-300">{pendingRegistrationEmail}</p>
+            <p className="mt-3 text-xs leading-5 text-gray-500">Open the link in your email, then return here and confirm.</p>
           </div>
-          <input
-            type="text"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            maxLength={6}
-            value={otp}
-            onChange={(event) => setOtp(event.target.value.replace(/\D/g, "").slice(0, 6))}
-            placeholder="000000"
-            aria-label="Email verification code"
-            className="w-full rounded-xl border border-white/[0.08] bg-[#151621] px-4 py-4 text-center text-2xl font-semibold tracking-[0.6em] text-white outline-none focus:border-violet-500/60"
-          />
           {error && <p role="alert" className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-xs text-red-300">{error}</p>}
-          <button type="submit" disabled={busy || otp.length !== 6} className="w-full rounded-xl bg-violet-600 py-3.5 text-sm font-semibold text-white disabled:opacity-50">
-            {busy ? "Verifying..." : "Verify email and create account"}
+          <button type="button" onClick={confirmVerification} disabled={busy} className="w-full rounded-xl bg-violet-600 py-3.5 text-sm font-semibold text-white disabled:opacity-50">
+            {busy ? "Checking verification..." : "I've verified my email"}
           </button>
           <button type="button" onClick={resendOtp} disabled={busy || countdown > 0} className="flex w-full items-center justify-center gap-2 py-2 text-sm text-violet-300 disabled:text-gray-600">
             <RefreshCw size={15} />
-            {countdown > 0 ? `Resend code in ${countdown}s` : "Resend verification code"}
+            {countdown > 0 ? `Resend link in ${countdown}s` : "Resend verification link"}
           </button>
-          <button type="button" onClick={() => onNavigate("Login")} className="w-full py-2 text-sm text-gray-400 hover:text-white">
-            Back to sign in
+          <button type="button" onClick={onCancelVerification} className="w-full py-2 text-sm text-gray-400 hover:text-white">
+            Cancel and return to sign in
           </button>
-        </form>
+        </div>
       </AuthLayout>
     );
   }
@@ -165,7 +150,7 @@ export default function Register({
           <input required type="password" value={confirm} onChange={(event) => setConfirm(event.target.value)} placeholder="Re-enter password" className="w-full rounded-xl border border-white/[0.08] bg-[#151621] px-3 py-2.5 text-sm text-white" />
         </div>
         <button disabled={busy} className="w-full rounded-xl bg-violet-600 py-2.5 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:opacity-60 sm:col-span-2">
-          {busy ? "Sending verification code..." : "Continue with email"}
+          {busy ? "Creating account..." : "Continue with email"}
         </button>
         <p className="text-center text-sm text-gray-400 sm:col-span-2">
           Already have an account?{" "}
