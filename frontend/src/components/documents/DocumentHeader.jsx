@@ -118,28 +118,29 @@ function DocumentHeader({ totalDocuments, researchPapers, sharedDocuments, stora
       </div>
 
       {/* Research library information */}
-      <div className="flex flex-col gap-3 rounded-xl border border-violet-400/10 bg-gradient-to-r from-violet-500/[0.07] to-transparent p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
-          <div className="rounded-lg bg-violet-500/10 p-2.5 text-violet-300">
-            <BookOpen size={19}/>
-          </div>
+      {/* Research library information */}
+<div className="flex flex-col gap-3 rounded-xl border border-indigo-400/20 bg-gradient-to-r from-[#667eea] to-[#5368d5] p-4 sm:flex-row sm:items-center sm:justify-between shadow-lg shadow-indigo-900/10">
+  <div className="flex items-center gap-3">
+    <div className="rounded-lg bg-white/90 p-2.5 text-indigo-600">
+      <BookOpen size={19} />
+    </div>
 
-          <div>
-            <p className="text-sm font-semibold text-gray-200">
-              Your Research Library
-            </p>
+    <div>
+      <p className="text-sm font-semibold text-white">
+        Your Research Library
+      </p>
 
-            <p className="mt-1 text-xs text-gray-500">
-              Keep important papers and supporting documents organized.
-            </p>
-          </div>
-        </div>
+      <p className="mt-1 text-xs text-white/80">
+        Keep important papers and supporting documents organized.
+      </p>
+    </div>
+  </div>
 
-        <div className="flex items-center gap-2 text-xs text-gray-500">
-          <Clock3 size={14}/>
-          <span>Manage your research resources</span>
-        </div>
-      </div>
+  <div className="flex items-center gap-2 text-xs text-white/80">
+    <Clock3 size={14} />
+    <span>Manage your research resources</span>
+  </div>
+</div>
     </div>);
 }
 export default DocumentHeader;
