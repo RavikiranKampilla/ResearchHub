@@ -1,39 +1,34 @@
 
-const nodemailer = require("nodemailer");
-
 const sendEmail = async ({ to, subject, text, html }) => {
-    const {
-        EMAIL_HOST,
-        EMAIL_PORT,
-        EMAIL_USER,
-        EMAIL_PASS,
-        EMAIL_FROM
-    } = process.env;
+    const { GOOGLE_SCRIPT_URL, GOOGLE_SCRIPT_SECRET } = process.env;
 
-    if (!EMAIL_HOST || !EMAIL_PORT || !EMAIL_USER || !EMAIL_PASS) {
-        const error = new Error("Gmail email delivery is not configured.");
+    if (!GOOGLE_SCRIPT_URL || !GOOGLE_SCRIPT_SECRET) {
+        const error = new Error("Email delivery is not configured.");
         error.code = "EMAIL_NOT_CONFIGURED";
         throw error;
     }
 
-    const transporter = nodemailer.createTransport({
-        host: EMAIL_HOST,
-        port: Number(EMAIL_PORT),
-        secure: Number(EMAIL_PORT) === 465,
-        auth: {
-            user: EMAIL_USER,
-            pass: EMAIL_PASS.replace(/\s/g, "")
-        }
-    });
-
     try {
-        await transporter.sendMail({
-            from: EMAIL_FROM || EMAIL_USER,
-            to,
-            subject,
-            text,
-            html
+        const response = await fetch(GOOGLE_SCRIPT_URL, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                secret: GOOGLE_SCRIPT_SECRET,
+                to,
+                subject,
+                text,
+                html
+            }),
+            signal: AbortSignal.timeout(20000)
         });
+
+        const result = await response.json();
+
+        if (!response.ok || !result.success) {
+            throw new Error(result.message || "Email service rejected the request.");
+        }
     } catch (err) {
         console.error("Email delivery failed:", err.message);
 
@@ -69,7 +64,7 @@ const sendLoginOtp = (user, otp) => {
                 <div style="font-size:32px;font-weight:700;letter-spacing:8px;padding:18px;background:#f3f0ff;border-radius:12px;text-align:center;color:#6636d9">
                     ${safeOtp}
                 </div>
-                <p>This code expires in 5 minutes. Never share it with anyone.</p>
+                <p>This code expires in 5 minutes. Never share this code with anyone.</p>
             </div>
         `
     });
