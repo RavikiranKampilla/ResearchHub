@@ -1,12 +1,12 @@
 
-const jwt = require("jsonwebtoken");
+const { createAccessToken } = require("./sessionManager");
 
-const generateToken = (userId, tokenVersion = 0, twoFactorComplete = false) => {
-    return jwt.sign(
-        { id: userId, tokenVersion, twoFactorComplete },
-        process.env.JWT_SECRET,
-        { expiresIn: process.env.JWT_EXPIRE || "1d" }
-    );
+const generateToken = (user, sessionId, twoFactorComplete = false) => {
+    if (!user || !sessionId) {
+        throw new Error("User and session ID are required.");
+    }
+
+    return createAccessToken(user, sessionId, twoFactorComplete);
 };
 
 module.exports = generateToken;

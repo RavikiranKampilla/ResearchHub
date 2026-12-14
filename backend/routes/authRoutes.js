@@ -11,8 +11,14 @@ const {
     addPublication,
     deletePublication,
     changePassword,
-    deleteAccount
+    deleteAccount,
+    refreshSession,
+    logout,
+    getSessions,
+    revokeSession,
+    revokeOtherSessions
 } = require("../controllers/authController");
+
 const {
     registerUser,
     migrateLegacyPasswordLogin,
@@ -28,16 +34,26 @@ const {
 const { protect } = require("../middleware/authMiddleware");
 const profileImageUpload = require("../middleware/profileImageUpload");
 const createAuthRateLimit = require("../middleware/authRateLimit");
+
 const loginLimiter = createAuthRateLimit({ limit: 10 });
 const otpLimiter = createAuthRateLimit({ limit: 10 });
+const refreshLimiter = createAuthRateLimit({ limit: 30 });
 
-// Firebase verifies the first factor; only a completed API session is accepted by protected routes.
+// Registration and authentication
 router.post("/register", createAuthRateLimit({ limit: 5 }), registerUser);
 router.post("/migrate-legacy-login", loginLimiter, migrateLegacyPasswordLogin);
 router.post("/login/verify-otp", otpLimiter, verifyLoginOtp);
 router.post("/login/resend-otp", otpLimiter, resendLoginOtp);
-
 router.post("/firebase", loginLimiter, firebaseLogin);
+
+// Session lifecycle
+router.post("/refresh", refreshLimiter, refreshSession);
+router.post("/logout", logout);
+router.get("/sessions", protect, getSessions);
+router.delete("/sessions/:sessionId", protect, revokeSession);
+router.post("/sessions/revoke-others", protect, revokeOtherSessions);
+
+// Two-factor authentication
 router.get("/security/2fa", protect, getTwoFactorStatus);
 router.post("/security/2fa/setup", protect, otpLimiter, beginTwoFactorSetup);
 router.post("/security/2fa/setup/verify", protect, otpLimiter, confirmTwoFactorSetup);

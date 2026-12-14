@@ -1,6 +1,14 @@
 const User = require("../models/User");
 const bcrypt = require("bcryptjs");
 const generateToken = require("../utils/generateToken");
+const Session = require("../models/Session");
+const {
+    createAccessToken,
+    getCookieOptions,
+    clearRefreshCookie,
+    REFRESH_COOKIE_NAME,
+    REFRESH_TOKEN_DAYS
+} = require("../utils/sessionManager");
 const mongoose = require("mongoose");
 const crypto = require("crypto");
 const { Readable } = require("stream");
@@ -744,7 +752,6 @@ const deletePublication = async (req, res) => {
     }
 };
 
-
 // Remove the authenticated user's profile image from GridFS and clear the user field.
 const removeProfileAvatar = async (req, res) => {
     try {
@@ -794,7 +801,6 @@ const removeProfileAvatar = async (req, res) => {
         return res.status(500).json({ message: "Unable to remove profile picture" });
     }
 };
-
 
 const deleteAccount = async (req, res) => {
     try {
@@ -887,6 +893,10 @@ const deleteAccount = async (req, res) => {
             await bucket.delete(file._id).catch(() => {});
         }
 
+        await Session.updateMany(
+            { user: user._id, revokedAt: null },
+            { $set: { revokedAt: new Date(), revokedReason: "account_deleted" } }
+        );
         await getAuth().deleteUser(user.firebaseUid);
         await User.deleteOne({ _id: user._id });
 
@@ -922,7 +932,7 @@ const changePassword = async (req, res) => {
             });
         }
 
-        const user = await User.findById(req.user.id).select("+password");
+        const user = await User.findById(req.user.id).select("+password +tokenVersion");
         if (!user) {
             return res.status(404).json({ message: "User not found." });
         }
@@ -945,7 +955,14 @@ const changePassword = async (req, res) => {
         }
 
         user.password = await bcrypt.hash(newPassword, 12);
+        user.tokenVersion = (user.tokenVersion || 0) + 1;
         await user.save();
+
+        await Session.updateMany(
+            { user: user._id, revokedAt: null },
+            { $set: { revokedAt: new Date(), revokedReason: "password_changed" } }
+        );
+        clearRefreshCookie(res);
 
         return res.json({ message: "Password changed successfully." });
     } catch (error) {
@@ -953,6 +970,251 @@ const changePassword = async (req, res) => {
         return res.status(500).json({
             message: "Unable to change password."
         });
+    }
+};
+
+// Read a cookie without requiring an additional cookie-parser dependency.
+const readCookie = (req, name) => {
+    const cookieHeader = req.headers.cookie || "";
+    const item = cookieHeader.split(";").map(value => value.trim())
+        .find(value => value.startsWith(`${name}=`));
+    if (!item) return "";
+    try {
+        return decodeURIComponent(item.slice(name.length + 1));
+    } catch {
+        return "";
+    }
+};
+
+// Cookie-authenticated endpoints accept requests only from configured frontend origins.
+const hasTrustedOrigin = (req) => {
+    const origin = req.get("origin");
+    if (!origin) return false;
+
+    const allowedOrigins = [process.env.CLIENT_URL]
+        .filter(Boolean)
+        .flatMap(value => value.split(","))
+        .map(value => value.trim().replace(/\/$/, ""));
+
+    if (process.env.NODE_ENV !== "production") {
+        allowedOrigins.push("http://localhost:5173", "http://127.0.0.1:5173");
+    }
+
+    return allowedOrigins.includes(origin.replace(/\/$/, ""));
+};
+
+// Rotate a refresh token and issue a new short-lived access token.
+const refreshSession = async (req, res) => {
+    try {
+        if (!hasTrustedOrigin(req)) {
+            clearRefreshCookie(res);
+            return res.status(403).json({ message: "Request origin is not allowed." });
+        }
+
+        const refreshToken = readCookie(req, REFRESH_COOKIE_NAME);
+        if (!refreshToken) {
+            clearRefreshCookie(res);
+            return res.status(401).json({ message: "Refresh token is missing. Please sign in again." });
+        }
+
+        const tokenHash = crypto.createHash("sha256").update(refreshToken).digest("hex");
+        const now = new Date();
+        const session = await Session.findOne({
+            refreshTokenHash: tokenHash,
+            revokedAt: null,
+            expiresAt: { $gt: now }
+        }).select("+refreshTokenHash +previousTokenHashes");
+
+        if (!session) {
+            const reusedSession = await Session.findOne({
+                previousTokenHashes: tokenHash,
+                revokedAt: null
+            }).select("+previousTokenHashes");
+
+            if (reusedSession) {
+                reusedSession.revokedAt = now;
+                reusedSession.revokedReason = "refresh_token_reuse_detected";
+                await reusedSession.save();
+            }
+
+            clearRefreshCookie(res);
+            return res.status(401).json({ message: "Refresh token is invalid or expired. Please sign in again." });
+        }
+
+        const user = await User.findById(session.user).select("+tokenVersion");
+        if (!user || !user.isActive || !user.isEmailVerified) {
+            session.revokedAt = now;
+            session.revokedReason = "account_unavailable";
+            await session.save();
+            clearRefreshCookie(res);
+            return res.status(401).json({ message: "Account is unavailable. Please sign in again." });
+        }
+
+        // Reject sessions created with an outdated account security version.
+        if ((session.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)) {
+            session.revokedAt = now;
+            session.revokedReason = "token_version_changed";
+            await session.save();
+            clearRefreshCookie(res);
+            return res.status(401).json({
+                message: "Your session is no longer valid. Please sign in again."
+            });
+        }
+
+        const newRefreshToken = crypto.randomBytes(64).toString("hex");
+        const newRefreshHash = crypto.createHash("sha256").update(newRefreshToken).digest("hex");
+        const newExpiry = new Date(now.getTime() + REFRESH_TOKEN_DAYS * 24 * 60 * 60 * 1000);
+
+        // Compare-and-swap ensures only one request can rotate the current token.
+        const rotated = await Session.findOneAndUpdate(
+            {
+                _id: session._id,
+                refreshTokenHash: tokenHash,
+                revokedAt: null,
+                expiresAt: { $gt: now }
+            },
+            {
+                $set: {
+                    refreshTokenHash: newRefreshHash,
+                    expiresAt: newExpiry,
+                    lastUsedAt: now
+                },
+                $push: {
+                    previousTokenHashes: { $each: [tokenHash], $slice: -5 }
+                }
+            },
+            { new: true }
+        );
+
+        if (!rotated) {
+            clearRefreshCookie(res);
+            return res.status(401).json({ message: "Session changed. Please sign in again." });
+        }
+
+        res.cookie(REFRESH_COOKIE_NAME, newRefreshToken, {
+            ...getCookieOptions(),
+            maxAge: REFRESH_TOKEN_DAYS * 24 * 60 * 60 * 1000
+        });
+
+        return res.json({
+            token: createAccessToken(user, rotated._id, rotated.twoFactorComplete === true),
+            user: serializeAuthUser(user)
+        });
+    } catch (error) {
+        console.error("Session refresh failed:", error.message);
+        clearRefreshCookie(res);
+        return res.status(500).json({ message: "Unable to refresh your session." });
+    }
+};
+
+// Revoke the refresh session associated with this browser and clear its cookie.
+const logout = async (req, res) => {
+    try {
+        if (!hasTrustedOrigin(req)) {
+            clearRefreshCookie(res);
+            return res.status(403).json({ message: "Request origin is not allowed." });
+        }
+
+        const refreshToken = readCookie(req, REFRESH_COOKIE_NAME);
+        if (refreshToken) {
+            const tokenHash = crypto.createHash("sha256").update(refreshToken).digest("hex");
+            await Session.updateOne(
+                { refreshTokenHash: tokenHash, revokedAt: null },
+                { $set: { revokedAt: new Date(), revokedReason: "logout" } }
+            );
+        }
+
+        clearRefreshCookie(res);
+        return res.json({ message: "Logged out successfully." });
+    } catch (error) {
+        console.error("Logout failed:", error.message);
+        clearRefreshCookie(res);
+        return res.status(500).json({ message: "Unable to log out securely." });
+    }
+};
+
+// Return active devices without exposing refresh-token hashes.
+const getSessions = async (req, res) => {
+    try {
+        const sessions = await Session.find({
+            user: req.user.id,
+            revokedAt: null,
+            expiresAt: { $gt: new Date() }
+        })
+            .select("_id deviceName userAgent ipAddress createdAt lastUsedAt expiresAt")
+            .sort({ lastUsedAt: -1, createdAt: -1 })
+            .lean();
+
+        return res.json({
+            sessions: sessions.map(session => ({
+                id: session._id,
+                deviceName: session.deviceName || "Unknown device",
+                userAgent: session.userAgent || "",
+                ipAddress: session.ipAddress || "",
+                createdAt: session.createdAt,
+                lastUsedAt: session.lastUsedAt || session.createdAt,
+                expiresAt: session.expiresAt,
+                current: String(session._id) === String(req.session?._id)
+            }))
+        });
+    } catch (error) {
+        console.error("Get sessions failed:", error.message);
+        return res.status(500).json({ message: "Unable to retrieve active sessions." });
+    }
+};
+
+// Revoke one session belonging to the authenticated user.
+const revokeSession = async (req, res) => {
+    try {
+        const { sessionId } = req.params;
+        if (!mongoose.Types.ObjectId.isValid(sessionId)) {
+            return res.status(400).json({ message: "Invalid session ID." });
+        }
+
+        const session = await Session.findOneAndUpdate(
+            { _id: sessionId, user: req.user.id, revokedAt: null },
+            { $set: { revokedAt: new Date(), revokedReason: "user_revoked" } },
+            { new: true }
+        );
+
+        if (!session) {
+            return res.status(404).json({ message: "Session not found or already revoked." });
+        }
+
+        if (String(session._id) === String(req.session?._id)) {
+            clearRefreshCookie(res);
+        }
+
+        return res.json({ message: "Session revoked successfully." });
+    } catch (error) {
+        console.error("Revoke session failed:", error.message);
+        return res.status(500).json({ message: "Unable to revoke this session." });
+    }
+};
+
+// Revoke all active sessions except the device making this request.
+const revokeOtherSessions = async (req, res) => {
+    try {
+        if (!req.session?._id) {
+            return res.status(401).json({ message: "Current session could not be identified." });
+        }
+
+        const result = await Session.updateMany(
+            {
+                user: req.user.id,
+                _id: { $ne: req.session._id },
+                revokedAt: null
+            },
+            { $set: { revokedAt: new Date(), revokedReason: "other_sessions_revoked" } }
+        );
+
+        return res.json({
+            message: "Other sessions revoked successfully.",
+            revokedCount: result.modifiedCount || 0
+        });
+    } catch (error) {
+        console.error("Revoke other sessions failed:", error.message);
+        return res.status(500).json({ message: "Unable to revoke other sessions." });
     }
 };
 
@@ -965,5 +1227,10 @@ module.exports = {
     addPublication,
     deletePublication,
     changePassword,
-    deleteAccount
+    deleteAccount,
+    refreshSession,
+    logout,
+    getSessions,
+    revokeSession,
+    revokeOtherSessions
 };

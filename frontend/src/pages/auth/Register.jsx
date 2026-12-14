@@ -41,26 +41,32 @@ export default function Register({
   const submit = async (event) => {
     event.preventDefault();
     setError("");
+
     if (!name.trim() || !email.trim() || !institution.trim()) {
       setError("Please complete all fields.");
       return;
     }
+
     if (!role) {
       setError("Please select your research role.");
       return;
     }
+
     if (password.length < 8 || new TextEncoder().encode(password).length > 72) {
       setError("Password must be between 8 and 72 bytes.");
       return;
     }
+
     if (password !== confirm) {
       setError("Passwords do not match.");
       return;
     }
+
     if (!termsAccepted || !privacyAccepted) {
       setError("Please accept the Terms and Conditions and Privacy Policy.");
       return;
     }
+
     try {
       setBusy(true);
       await onRegister({
@@ -83,6 +89,7 @@ export default function Register({
 
   const confirmVerification = async () => {
     setError("");
+
     try {
       setBusy(true);
       await onConfirmVerification();
@@ -95,9 +102,10 @@ export default function Register({
 
   const resendOtp = async () => {
     setError("");
+
     try {
       setBusy(true);
-    await onResendVerification();
+      await onResendVerification();
       setCountdown(60);
     } catch (resendError) {
       setError(resendError instanceof Error ? resendError.message : "Unable to resend the code.");
@@ -109,6 +117,7 @@ export default function Register({
   const handleSocialSignup = async (provider) => {
     setError("");
     setSocialError("");
+
     try {
       setSocialLoading(provider);
       if (provider === "google") await onGoogleLogin();
@@ -123,14 +132,17 @@ export default function Register({
   const completeSocialSignup = async () => {
     setError("");
     setSocialError("");
+
     if (!socialRole) {
       setSocialError("Please select your research role.");
       return;
     }
+
     if (!termsAccepted || !privacyAccepted) {
       setSocialError("Please accept the Terms and Conditions and Privacy Policy.");
       return;
     }
+
     try {
       setBusy(true);
       await onCompleteSocialRegistration(socialRole, {
@@ -178,6 +190,13 @@ export default function Register({
           </button>
           <button type="button" onClick={onCancelSocialRegistration} disabled={busy} className="w-full py-2 text-sm text-gray-400 hover:text-white">Cancel and return to sign in</button>
         </div>
+
+        <div className="mt-5 border-t border-white/[0.07] pt-4 text-center">
+          <a href="/" className="inline-flex items-center gap-2 text-sm font-medium text-gray-400 transition hover:text-violet-300">
+            <span aria-hidden="true">←</span>
+            Back to Home
+          </a>
+        </div>
       </AuthLayout>
     );
   }
@@ -192,7 +211,7 @@ export default function Register({
             <p className="mt-1 break-all text-sm font-medium text-violet-300">{pendingRegistrationEmail}</p>
             <p className="mt-3 text-xs leading-5 text-gray-500">Open the link in your email, then return here and confirm.</p>
           </div>
-          {error && <p role="alert" className="rounded-lg border border-red-500/20 bg-red-500/10 p-3 text-xs text-red-300">{error}</p>}
+          {error && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-300">{error}</p>}
           <button type="button" onClick={confirmVerification} disabled={busy} className="w-full rounded-xl bg-violet-600 py-3.5 text-sm font-semibold text-white disabled:opacity-50">
             {busy ? "Checking verification..." : "I've verified my email"}
           </button>
@@ -203,6 +222,13 @@ export default function Register({
           <button type="button" onClick={onCancelVerification} className="w-full py-2 text-sm text-gray-400 hover:text-white">
             Cancel and return to sign in
           </button>
+        </div>
+
+        <div className="mt-5 border-t border-white/[0.07] pt-4 text-center">
+          <a href="/" className="inline-flex items-center gap-2 text-sm font-medium text-gray-400 transition hover:text-violet-300">
+            <span aria-hidden="true">←</span>
+            Back to Home
+          </a>
         </div>
       </AuthLayout>
     );
@@ -284,6 +310,13 @@ export default function Register({
           <button type="button" onClick={() => onNavigate("Login")} className="font-medium text-violet-400 hover:text-violet-300">Sign in</button>
         </p>
       </form>
+
+      <div className="mt-5 border-t border-white/[0.07] pt-4 text-center">
+        <a href="/" className="inline-flex items-center gap-2 text-sm font-medium text-gray-400 transition hover:text-violet-300">
+          <span aria-hidden="true">←</span>
+          Back to Home
+        </a>
+      </div>
     </AuthLayout>
   );
 }
