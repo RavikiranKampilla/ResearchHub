@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { Eye, EyeOff, LockKeyhole, Mail, Building2, UserRound, ShieldCheck, Loader2, CheckCircle2, } from "lucide-react";
+import { Eye, EyeOff, LockKeyhole, Mail, Building2, UserRound, ShieldCheck, Loader2, CheckCircle2, Sun, Moon, Trash2, } from "lucide-react";
 import { toast } from "sonner";
 import { authAPI, profileAPI } from "../services/api.js";
 import { reauthenticateFirebaseUser, updateFirebasePassword } from "../firebase/firebase.js";
+import { auth } from "../firebase/firebase.js";
+import { signOut } from "firebase/auth";
 const API_ORIGIN = (import.meta.env.VITE_API_URL || "http://localhost:5000/api").replace(/\/api\/?$/, "");
 const inputClass = "w-full rounded-xl border border-white/[0.09] bg-[#10111b] px-4 py-3 text-sm text-white outline-none transition placeholder:text-gray-500 focus:border-violet-500/60 focus:ring-2 focus:ring-violet-500/10";
 const labelClass = "mb-2 block text-sm font-medium text-gray-300";
@@ -31,6 +33,11 @@ export default function Settings() {
     const [showCurrent, setShowCurrent] = useState(false);
     const [showNew, setShowNew] = useState(false);
     const [showConfirm, setShowConfirm] = useState(false);
+    const [theme, setTheme] = useState(() => localStorage.getItem("researchhub_theme") === "dark" ? "dark" : "light");
+    const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+    const [deletePassword, setDeletePassword] = useState("");
+    const [deleteConfirmation, setDeleteConfirmation] = useState("");
+    const [deletingAccount, setDeletingAccount] = useState(false);
     const [passwords, setPasswords] = useState({
         currentPassword: "",
         newPassword: "",
@@ -96,6 +103,34 @@ export default function Settings() {
         const timer = window.setTimeout(() => setSetupResendCountdown((value) => Math.max(0, value - 1)), 1000);
         return () => window.clearTimeout(timer);
     }, [setupPending, setupResendCountdown]);
+    const changeTheme = (nextTheme) => {
+        setTheme(nextTheme);
+        localStorage.setItem("researchhub_theme", nextTheme);
+        document.documentElement.dataset.theme = nextTheme;
+        toast.success(`${nextTheme === "dark" ? "Dark" : "Light"} theme enabled.`);
+    };
+
+    const handleDeleteAccount = async (event) => {
+        event.preventDefault();
+        if (deleteConfirmation !== "DELETE") {
+            toast.error("Type DELETE to confirm account deletion.");
+            return;
+        }
+        setDeletingAccount(true);
+        try {
+            const idToken = await reauthenticateFirebaseUser(deletePassword);
+            await authAPI.deleteAccount(idToken, deletePassword);
+            authAPI.logout();
+            if (auth) await signOut(auth);
+            toast.success("Your account has been deleted.");
+            window.location.assign("/login");
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : "Unable to delete your account.");
+        } finally {
+            setDeletingAccount(false);
+        }
+    };
+
     const updatePasswordField = (field, value) => {
         setPasswords((current) => ({
             ...current,
@@ -224,6 +259,20 @@ export default function Settings() {
             Manage your profile and workspace preferences.
           </p>
         </motion.div>
+
+        <motion.section initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} className="mb-6 flex flex-col gap-4 rounded-2xl border border-white/[0.07] bg-[#1b1c29] p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+          <div className="flex items-center gap-3">
+            {theme === "dark" ? <Moon size={20} className="text-violet-300" /> : <Sun size={20} className="text-amber-300" />}
+            <div>
+              <h2 className="font-semibold">Appearance</h2>
+              <p className="mt-0.5 text-xs text-gray-400">Choose how ResearchHub looks.</p>
+            </div>
+          </div>
+          <div className="flex rounded-xl border border-white/[0.09] p-1">
+            <button type="button" onClick={() => changeTheme("light")} className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium ${theme === "light" ? "bg-violet-600 text-white" : "text-gray-400"}`}><Sun size={16} />Light</button>
+            <button type="button" onClick={() => changeTheme("dark")} className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium ${theme === "dark" ? "bg-violet-600 text-white" : "text-gray-400"}`}><Moon size={16} />Dark</button>
+          </div>
+        </motion.section>
 
         <div className="grid gap-6 lg:grid-cols-[1fr_1.15fr]">
           <motion.section initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35, delay: 0.05 }} className="h-fit rounded-2xl border border-white/[0.07] bg-[#1b1c29] p-5 sm:p-6">
@@ -383,6 +432,34 @@ export default function Settings() {
             <button type="button" onClick={handleBeginTwoFactorSetup} disabled={changingTwoFactor || !emailVerified} className="rounded-xl bg-violet-600 px-5 py-3 text-sm font-semibold text-white disabled:opacity-50">{changingTwoFactor ? "Sending code..." : "Set up two-factor authentication"}</button>
           )}
         </motion.section>
+
+        <motion.section initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} className="account-delete-section mt-6 rounded-2xl border border-rose-300 bg-[#1b1c29] p-5 sm:p-6">
+          <div className="flex items-start gap-3">
+            <div className="account-delete-icon rounded-xl bg-rose-100 p-2.5 text-rose-800"><Trash2 size={20}/></div>
+            <div>
+              <h2 className="account-delete-title font-semibold text-rose-800">Delete account</h2>
+              <p className="mt-1 max-w-2xl text-xs leading-5 text-gray-400">Permanently delete your account and user-owned data. Shared projects will not be deleted; transfer or remove ownership before continuing.</p>
+              <button type="button" onClick={() => setShowDeleteDialog(true)} className="account-delete-button mt-4 rounded-xl border border-rose-700 bg-rose-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:border-rose-800 hover:bg-rose-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700">Delete my account</button>
+            </div>
+          </div>
+        </motion.section>
+
+        {showDeleteDialog && (
+          <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-labelledby="delete-account-title">
+            <form onSubmit={handleDeleteAccount} className="w-full max-w-md rounded-2xl border border-white/10 bg-[#1b1c29] p-5 text-white shadow-2xl sm:p-6">
+              <h2 id="delete-account-title" className="account-delete-title text-lg font-semibold text-rose-800">Delete your account?</h2>
+              <p className="mt-2 text-sm leading-6 text-gray-400">This action cannot be undone. Your profile and user-owned data will be removed.</p>
+              <label className="mt-5 block text-sm font-medium text-gray-300">Type DELETE to confirm</label>
+              <input type="text" value={deleteConfirmation} onChange={(event) => setDeleteConfirmation(event.target.value)} className={`${inputClass} mt-2`} placeholder="DELETE" />
+              <label className="mt-4 block text-sm font-medium text-gray-300">Current password</label>
+              <input type="password" value={deletePassword} onChange={(event) => setDeletePassword(event.target.value)} className={`${inputClass} mt-2`} placeholder="Required for password sign-in; blank for Google/GitHub" autoComplete="current-password" />
+              <div className="mt-5 flex justify-end gap-2">
+                <button type="button" onClick={() => { setShowDeleteDialog(false); setDeleteConfirmation(""); setDeletePassword(""); }} className="rounded-lg border border-white/10 px-4 py-2.5 text-sm text-gray-300">Cancel</button>
+                <button type="submit" disabled={deletingAccount || deleteConfirmation !== "DELETE"} className="account-delete-button rounded-lg border border-rose-700 bg-rose-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:border-rose-800 hover:bg-rose-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-700 disabled:opacity-50">{deletingAccount ? "Deleting..." : "Delete account"}</button>
+              </div>
+            </form>
+          </div>
+        )}
 
         <p className="mt-6 text-center text-xs text-gray-500">
           Your account security matters. Never share your password with anyone.

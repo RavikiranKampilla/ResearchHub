@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Toaster } from "sonner";
 import MainLayout from "./components/layout/MainLayout.jsx";
 import { AuthProvider, useAuth } from "./context/AuthContext.jsx";
@@ -30,6 +30,9 @@ import PlatformActivities from "./pages/admin/PlatformActivities.jsx";
 import ProjectManagement from "./pages/admin/ProjectManagement.jsx";
 import TeamManagement from "./pages/admin/TeamManagement.jsx";
 import UserManagement from "./pages/admin/UserManagement.jsx";
+import PublicLanding from "./pages/public/PublicLanding.jsx";
+import LegalPage from "./pages/public/LegalPage.jsx";
+import CookieConsent from "./components/public/CookieConsent.jsx";
 
 const PAGE_ACCESS = {
   Analytics: ["Team Leader", "Professor", "Admin"],
@@ -140,14 +143,44 @@ function AppContent() {
   } = useAuth();
   const [activePage, setActivePage] = useState("Overview");
   const [authPage, setAuthPage] = useState(() => (
-    new URLSearchParams(window.location.search).get("mode") === "resetPassword"
+    window.location.pathname === "/register"
+      ? "Register"
+      : new URLSearchParams(window.location.search).get("mode") === "resetPassword"
       ? "Reset Password"
       : "Login"
   ));
+  const [publicRoute, setPublicRoute] = useState(() => `${window.location.pathname}${window.location.hash}`);
   const [publicPage, setPublicPage] = useState("Research Search");
   const [researchQuery, setResearchQuery] = useState("");
   const [resetCode] = useState(() => new URLSearchParams(window.location.search).get("oobCode") || "");
   const [createProjectOnOpen, setCreateProjectOnOpen] = useState(false);
+  useEffect(() => {
+    const savedTheme = localStorage.getItem("researchhub_theme");
+    const theme = savedTheme === "dark" ? "dark" : "light";
+    document.documentElement.dataset.theme = theme;
+  }, []);
+  const navigatePublic = (path) => {
+    const [pathname, hash = ""] = path.split("#");
+    window.history.pushState({}, "", hash ? `${pathname}#${hash}` : pathname);
+    setPublicRoute(`${pathname}${hash ? `#${hash}` : ""}`);
+    if (pathname === "/login") setAuthPage("Login");
+    if (pathname === "/register") setAuthPage("Register");
+    if (hash) {
+      window.setTimeout(() => document.getElementById(hash)?.scrollIntoView({ behavior: "smooth" }), 50);
+    } else {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+  useEffect(() => {
+    const syncRoute = () => setPublicRoute(`${window.location.pathname}${window.location.hash}`);
+    const navigate = (event) => navigatePublic(event.detail);
+    window.addEventListener("popstate", syncRoute);
+    window.addEventListener("researchhub:navigate", navigate);
+    return () => {
+      window.removeEventListener("popstate", syncRoute);
+      window.removeEventListener("researchhub:navigate", navigate);
+    };
+  }, []);
   const canOpenPage = (page) => {
     const allowedRoles = PAGE_ACCESS[page];
     return !allowedRoles || hasRole(...allowedRoles);
@@ -177,6 +210,26 @@ function AppContent() {
   }
 
   if (!isAuthenticated) {
+    const publicPath = publicRoute.split("#")[0].split("?")[0];
+    if (publicPath === "/terms" || publicPath === "/privacy" || publicPath === "/cookies") {
+      const type = publicPath.slice(1);
+      return (
+        <>
+          <LegalPage key={publicRoute} type={type} onNavigate={navigatePublic} />
+          <CookieConsent />
+        </>
+      );
+    }
+
+    if (publicRoute === "/" || publicRoute.startsWith("/#") || publicRoute === "") {
+      return (
+        <>
+          <PublicLanding onNavigate={navigatePublic} />
+          <CookieConsent />
+        </>
+      );
+    }
+
     if (authPage === "Research Search" || authPage === "Literature Review") {
       return (
         <PublicResearchAccess
@@ -191,7 +244,16 @@ function AppContent() {
       return (
         <Register
           onRegister={register}
-          onNavigate={setAuthPage}
+          onGoogleLogin={loginWithGoogle}
+          onGitHubLogin={loginWithGitHub}
+          pendingSocialRoleSelection={pendingSocialRoleSelection}
+          pendingSocialRoleEmail={pendingSocialRoleEmail}
+          onCompleteSocialRegistration={completeSocialRegistration}
+          onCancelSocialRegistration={cancelSocialRegistration}
+          onNavigate={(page) => {
+            setAuthPage(page);
+            if (page === "Login") navigatePublic("/login");
+          }}
           pendingRegistrationEmail={pendingRegistrationEmail}
           pendingEmailVerification={pendingEmailVerification}
           onResendVerification={resendEmailVerification}
@@ -245,6 +307,10 @@ function AppContent() {
             setPublicPage(page);
           }
           setAuthPage(page);
+          if (page === "Register") navigatePublic("/register");
+          if (page === "Login") navigatePublic("/login");
+          if (page === "Forgot Password") navigatePublic("/forgot-password");
+          if (page === "Reset Password") navigatePublic("/reset-password");
         }}
         sessionError={sessionError}
       />
@@ -292,7 +358,10 @@ function AppContent() {
       activePage={activePage}
       onNavigate={handleNavigate}
       onSearchResearch={handleSearchResearch}
-      onLogout={logout}
+      onLogout={async () => {
+        await logout();
+        navigatePublic("/");
+      }}
       profile={user}
     >
       <Toaster theme="light" position="top-right" richColors closeButton />

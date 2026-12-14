@@ -120,9 +120,15 @@ const verifyRecentFirebaseToken = async (idToken, user) => {
 
 const registerUser = async (req, res) => {
     try {
-        const { idToken, name, email, institution, role } = req.body;
+        const { idToken, name, email, institution, role, termsAccepted, privacyAccepted, policyVersion } = req.body;
         if (![idToken, name, email, institution].every(value => typeof value === "string" && value.trim())) {
             return res.status(400).json({ message: "Please fill in all required fields." });
+        }
+        if (termsAccepted !== true || privacyAccepted !== true) {
+            return res.status(400).json({ message: "Accept the Terms and Conditions and Privacy Policy to create an account." });
+        }
+        if (policyVersion !== "2026-12-14") {
+            return res.status(400).json({ message: "Please review the latest Terms and Privacy Policy before registering." });
         }
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || name.trim().length > 100 || institution.trim().length > 200) {
             return res.status(400).json({ message: "Enter valid account details." });
@@ -161,6 +167,12 @@ const registerUser = async (req, res) => {
             });
         }
         if (decoded.email_verified === true) user.isEmailVerified = true;
+        user.legalConsent = {
+            termsAccepted: true,
+            privacyAccepted: true,
+            policyVersion,
+            acceptedAt: new Date()
+        };
         await user.save();
         return res.status(202).json({
             message: decoded.email_verified ? "Account created." : "Verify your email address to continue.",
@@ -225,7 +237,7 @@ const migrateLegacyPasswordLogin = async (req, res) => {
 
 const firebaseLogin = async (req, res) => {
     try {
-        const { idToken, githubAccessToken, role } = req.body;
+        const { idToken, githubAccessToken, role, termsAccepted, privacyAccepted, policyVersion } = req.body;
         if (typeof idToken !== "string" || !idToken) {
             return res.status(400).json({ message: "Firebase ID token is required." });
         }
@@ -274,12 +286,24 @@ const firebaseLogin = async (req, res) => {
                 });
             }
             if (!normalizedRole) return res.status(400).json({ message: "Please select a valid registration role." });
+            if (termsAccepted !== true || privacyAccepted !== true) {
+                return res.status(400).json({ message: "Accept the Terms and Conditions and Privacy Policy to create an account." });
+            }
+            if (policyVersion !== "2026-12-14") {
+                return res.status(400).json({ message: "Please review the latest Terms and Privacy Policy before registering." });
+            }
             user = await User.create({
                 name: displayName || email.split("@")[0],
                 email,
                 role: normalizedRole,
                 isEmailVerified: true,
                 firebaseUid: decoded.uid,
+                legalConsent: {
+                    termsAccepted: true,
+                    privacyAccepted: true,
+                    policyVersion,
+                    acceptedAt: new Date()
+                },
                 [providerField]: String(providerId)
             });
         }

@@ -835,3 +835,285 @@ main .auth-monogram {
     margin-bottom: 12px;
   }
 }
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --workspace-bg: #09090f;
+  --workspace-surface: #151621;
+  --workspace-border: rgba(255, 255, 255, 0.09);
+  --workspace-text: #f3f4f6;
+  --workspace-muted: #9ca3af;
+  --workspace-accent: #a78bfa;
+  color: #f3f4f6;
+  background: #09090f;
+}
+
+:root[data-theme="dark"] body,
+:root[data-theme="dark"] #root,
+:root[data-theme="dark"] main,
+:root[data-theme="dark"] #root > div.flex,
+:root[data-theme="dark"] #root > div > .ambient-glow {
+  color: #f3f4f6;
+  background: #09090f !important;
+}
+
+:root[data-theme="dark"] main [class^="bg-[#151621]"],
+:root[data-theme="dark"] main [class*=" bg-[#151621]"],
+:root[data-theme="dark"] main [class^="bg-[#1b1c29]"],
+:root[data-theme="dark"] main [class*=" bg-[#1b1c29]"],
+:root[data-theme="dark"] main [class^="bg-[#10111b]"],
+:root[data-theme="dark"] main [class*=" bg-[#10111b]"],
+:root[data-theme="dark"] main [class^="bg-[#171824]"],
+:root[data-theme="dark"] main [class*=" bg-[#171824]"],
+:root[data-theme="dark"] main [class^="bg-[#191a27]"],
+:root[data-theme="dark"] main [class*=" bg-[#191a27]"] {
+  background-color: var(--workspace-surface) !important;
+  background-image: none !important;
+}
+
+:root[data-theme="dark"] main [class^="bg-white/"],
+:root[data-theme="dark"] main [class*=" bg-white/"] {
+  background-color: rgba(255, 255, 255, 0.04) !important;
+}
+
+:root[data-theme="dark"] main [class^="border-white/"],
+:root[data-theme="dark"] main [class*=" border-white/"] {
+  border-color: rgba(255, 255, 255, 0.09) !important;
+}
+
+:root[data-theme="dark"] main [class*="text-white"],
+:root[data-theme="dark"] main [class*="text-gray-100"],
+:root[data-theme="dark"] main [class*="text-gray-200"],
+:root[data-theme="dark"] main [class*="text-gray-300"] {
+  color: #f3f4f6 !important;
+}
+
+:root[data-theme="dark"] main [class*="text-gray-400"],
+:root[data-theme="dark"] main [class*="text-gray-500"],
+:root[data-theme="dark"] main [class*="text-gray-600"] {
+  color: #9ca3af !important;
+}
+
+:root[data-theme="dark"] main [class^="bg-white"],
+:root[data-theme="dark"] main [class*=" bg-white"],
+:root[data-theme="dark"] main [class^="bg-slate-50"],
+:root[data-theme="dark"] main [class*=" bg-slate-50"],
+:root[data-theme="dark"] main [class^="bg-gray-50"],
+:root[data-theme="dark"] main [class*=" bg-gray-50"],
+:root[data-theme="dark"] main [class^="bg-zinc-50"],
+:root[data-theme="dark"] main [class*=" bg-zinc-50"],
+:root[data-theme="dark"] main [class^="bg-[#f"],
+:root[data-theme="dark"] main [class*=" bg-[#f"],
+:root[data-theme="dark"] main [class^="bg-[#e"],
+:root[data-theme="dark"] main [class*=" bg-[#e"] {
+  background-color: #151621 !important;
+  background-image: none !important;
+}
+
+:root[data-theme="dark"] main [class^="bg-slate-100"],
+:root[data-theme="dark"] main [class*=" bg-slate-100"],
+:root[data-theme="dark"] main [class^="bg-gray-100"],
+:root[data-theme="dark"] main [class*=" bg-gray-100"],
+:root[data-theme="dark"] main [class^="bg-zinc-100"],
+:root[data-theme="dark"] main [class*=" bg-zinc-100"] {
+  background-color: #202130 !important;
+  background-image: none !important;
+}
+
+:root[data-theme="dark"] main [class^="bg-slate-200"],
+:root[data-theme="dark"] main [class*=" bg-slate-200"],
+:root[data-theme="dark"] main [class^="bg-gray-200"],
+:root[data-theme="dark"] main [class*=" bg-gray-200"],
+:root[data-theme="dark"] main [class^="bg-zinc-200"],
+:root[data-theme="dark"] main [class*=" bg-zinc-200"] {
+  background-color: #292b3d !important;
+  background-image: none !important;
+}
+
+:root[data-theme="dark"] main [class*="border-slate-"],
+:root[data-theme="dark"] main [class*="border-gray-"],
+:root[data-theme="dark"] main [class*="border-zinc-"] {
+  border-color: #34364a !important;
+}
+
+:root[data-theme="dark"] main [class*="text-slate-900"],
+:root[data-theme="dark"] main [class*="text-slate-800"],
+:root[data-theme="dark"] main [class*="text-slate-700"],
+:root[data-theme="dark"] main [class*="text-gray-900"],
+:root[data-theme="dark"] main [class*="text-gray-800"],
+:root[data-theme="dark"] main [class*="text-gray-700"],
+:root[data-theme="dark"] main [class*="text-zinc-900"],
+:root[data-theme="dark"] main [class*="text-zinc-800"],
+:root[data-theme="dark"] main [class*="text-zinc-700"],
+:root[data-theme="dark"] main [class*="text-[#233c75]"],
+:root[data-theme="dark"] main [class*="text-[#1e3157]"],
+:root[data-theme="dark"] main [class*="text-[#26354d]"] {
+  color: #f3f4f6 !important;
+}
+
+:root[data-theme="dark"] main [class*="text-slate-600"],
+:root[data-theme="dark"] main [class*="text-slate-500"],
+:root[data-theme="dark"] main [class*="text-slate-400"],
+:root[data-theme="dark"] main [class*="text-gray-600"],
+:root[data-theme="dark"] main [class*="text-gray-500"],
+:root[data-theme="dark"] main [class*="text-gray-400"],
+:root[data-theme="dark"] main [class*="text-zinc-600"],
+:root[data-theme="dark"] main [class*="text-zinc-500"],
+:root[data-theme="dark"] main [class*="text-zinc-400"] {
+  color: #a7adbd !important;
+}
+
+:root[data-theme="dark"] main [class^="bg-emerald-50"],
+:root[data-theme="dark"] main [class*=" bg-emerald-50"],
+:root[data-theme="dark"] main [class^="bg-green-50"],
+:root[data-theme="dark"] main [class*=" bg-green-50"] {
+  background-color: #12352c !important;
+}
+
+:root[data-theme="dark"] main [class^="bg-amber-50"],
+:root[data-theme="dark"] main [class*=" bg-amber-50"],
+:root[data-theme="dark"] main [class^="bg-yellow-50"],
+:root[data-theme="dark"] main [class*=" bg-yellow-50"] {
+  background-color: #3a2d15 !important;
+}
+
+:root[data-theme="dark"] main [class^="bg-rose-50"],
+:root[data-theme="dark"] main [class*=" bg-rose-50"],
+:root[data-theme="dark"] main [class^="bg-red-50"],
+:root[data-theme="dark"] main [class*=" bg-red-50"] {
+  background-color: #3b2029 !important;
+}
+
+:root[data-theme="dark"] main [class^="bg-blue-50"],
+:root[data-theme="dark"] main [class*=" bg-blue-50"],
+:root[data-theme="dark"] main [class^="bg-indigo-50"],
+:root[data-theme="dark"] main [class*=" bg-indigo-50"],
+:root[data-theme="dark"] main [class^="bg-violet-50"],
+:root[data-theme="dark"] main [class*=" bg-violet-50"],
+:root[data-theme="dark"] main [class^="bg-violet-100"],
+:root[data-theme="dark"] main [class*=" bg-violet-100"],
+:root[data-theme="dark"] main [class^="bg-indigo-100"],
+:root[data-theme="dark"] main [class*=" bg-indigo-100"] {
+  background-color: #222442 !important;
+}
+
+:root[data-theme="dark"] main [class*="text-emerald-700"],
+:root[data-theme="dark"] main [class*="text-green-700"] {
+  color: #6ee7b7 !important;
+}
+
+:root[data-theme="dark"] main [class*="text-amber-700"],
+:root[data-theme="dark"] main [class*="text-yellow-700"] {
+  color: #fcd34d !important;
+}
+
+:root[data-theme="dark"] main [class*="text-rose-700"],
+:root[data-theme="dark"] main [class*="text-red-700"] {
+  color: #fda4af !important;
+}
+
+:root[data-theme="dark"] main [class*="text-blue-700"],
+:root[data-theme="dark"] main [class*="text-indigo-700"],
+:root[data-theme="dark"] main [class*="text-violet-700"] {
+  color: #a5b4fc !important;
+}
+
+:root[data-theme="dark"] main [class*="text-red-"],
+:root[data-theme="dark"] main [class*="text-rose-"],
+:root[data-theme="dark"] main [class*="text-pink-"] {
+  color: #fda4af !important;
+}
+
+:root[data-theme="dark"] main [class*="text-amber-"],
+:root[data-theme="dark"] main [class*="text-yellow-"],
+:root[data-theme="dark"] main [class*="text-orange-"] {
+  color: #fcd34d !important;
+}
+
+:root[data-theme="dark"] main [class*="text-green-"],
+:root[data-theme="dark"] main [class*="text-emerald-"],
+:root[data-theme="dark"] main [class*="text-teal-"] {
+  color: #6ee7b7 !important;
+}
+
+:root[data-theme="dark"] main [class*="text-cyan-"],
+:root[data-theme="dark"] main [class*="text-sky-"] {
+  color: #67e8f9 !important;
+}
+
+:root[data-theme="dark"] main [class*="text-blue-"],
+:root[data-theme="dark"] main [class*="text-indigo-"],
+:root[data-theme="dark"] main [class*="text-violet-"],
+:root[data-theme="dark"] main [class*="text-purple-"] {
+  color: #a5b4fc !important;
+}
+
+:root[data-theme="dark"] main [class*="hover:bg-white"]:hover,
+:root[data-theme="dark"] main [class*="hover:bg-slate-50"]:hover,
+:root[data-theme="dark"] main [class*="hover:bg-gray-50"]:hover {
+  background-color: #252738 !important;
+}
+
+:root[data-theme="dark"] main input,
+:root[data-theme="dark"] main textarea,
+:root[data-theme="dark"] main select {
+  border-color: #3a3d50;
+  background-color: #10111b !important;
+  color: #f3f4f6 !important;
+  color-scheme: dark;
+}
+
+:root[data-theme="dark"] main input::placeholder,
+:root[data-theme="dark"] main textarea::placeholder {
+  color: #9098aa !important;
+  opacity: 1;
+}
+
+:root[data-theme="dark"] main input:disabled,
+:root[data-theme="dark"] main textarea:disabled,
+:root[data-theme="dark"] main select:disabled,
+:root[data-theme="dark"] main button:disabled {
+  color: #9ca3af;
+}
+
+:root[data-theme="dark"] main button:focus-visible,
+:root[data-theme="dark"] main a:focus-visible,
+:root[data-theme="dark"] main input:focus-visible,
+:root[data-theme="dark"] main textarea:focus-visible,
+:root[data-theme="dark"] main select:focus-visible {
+  outline-color: #a5b4fc;
+}
+
+:root[data-theme="dark"] main [class*="bg-gradient-to-br"][class*="from-[#1"] {
+  background-image: linear-gradient(110deg, #171a2b, #202235) !important;
+  border-color: #34364a !important;
+}
+
+:root[data-theme="dark"] .account-delete-section {
+  border-color: #9f1239 !important;
+  background-color: #1b1c29 !important;
+}
+
+:root[data-theme="dark"] .account-delete-icon {
+  background-color: #4c1527 !important;
+  color: #fda4af !important;
+}
+
+:root[data-theme="dark"] .account-delete-title {
+  color: #fda4af !important;
+}
+
+:root[data-theme="dark"] .account-delete-button {
+  border-color: #be123c !important;
+  background-color: #be123c !important;
+  color: #ffffff !important;
+}
+
+:root[data-theme="dark"] .account-delete-button:hover {
+  border-color: #e11d48 !important;
+  background-color: #e11d48 !important;
+}
+
+.account-delete-button {
+  color: #ffffff !important;
+}

@@ -16,6 +16,8 @@ function Login({ onLogin, onGoogleLogin, onGitHubLogin, onConfirmGitHubLogin, on
     const [countdown, setCountdown] = useState(60);
     const [selectedSocialRole, setSelectedSocialRole] = useState("");
     const [roleLoading, setRoleLoading] = useState(false);
+    const [socialTermsAccepted, setSocialTermsAccepted] = useState(false);
+    const [socialPrivacyAccepted, setSocialPrivacyAccepted] = useState(false);
     const isBusy = isSubmitting || socialLoading !== null;
     const isOtpStage = Boolean(pendingLoginEmail) && !pendingEmailVerification;
     const isGitHubConfirmationStage = Boolean(pendingGitHubAccount);
@@ -211,21 +213,34 @@ function Login({ onLogin, onGoogleLogin, onGitHubLogin, onConfirmGitHubLogin, on
             <p className="mt-2 break-all text-sm text-violet-300">{pendingSocialRoleEmail}</p>
             <p className="mt-2 text-sm leading-6 text-gray-400">Choose your role. Your Google or GitHub account has already verified your email address.</p>
           </div>
-          <div className="space-y-3">
-            {["Researcher", "Team Leader", "Professor"].map((role) => (<button key={role} type="button" onClick={() => setSelectedSocialRole(role)} disabled={roleLoading} className={`w-full rounded-xl border px-4 py-4 text-left transition ${selectedSocialRole === role ? "border-violet-500 bg-violet-500/10" : "border-white/[0.09] bg-[#151621] hover:border-violet-500/40"}`}>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {["Researcher", "Team Leader", "Professor"].map((role) => (<button key={role} type="button" onClick={() => setSelectedSocialRole(role)} disabled={roleLoading} className={`w-full rounded-xl border px-3 py-3 text-left transition ${selectedSocialRole === role ? "border-violet-500 bg-violet-500/10" : "border-white/[0.09] bg-[#151621] hover:border-violet-500/40"}`}>
                 <span className="flex items-center justify-between">
-                  <span className="text-sm font-semibold text-white">{role}</span>
+                  <span className="text-xs font-semibold text-white">{role}</span>
                   <span className={`h-4 w-4 rounded-full border ${selectedSocialRole === role ? "border-violet-400 bg-violet-400 ring-2 ring-violet-400/20" : "border-gray-500"}`}/>
                 </span>
-                <span className="mt-1 block text-xs text-gray-400">{role === "Researcher" ? "Conduct research and collaborate on projects." : role === "Team Leader" ? "Lead teams, coordinate tasks, and manage collaboration." : "Guide research activities and support academic work."}</span>
               </button>))}
           </div>
+          <div className="space-y-2">
+            <label className="flex items-start gap-3 text-xs leading-5 text-gray-300">
+              <input type="checkbox" checked={socialTermsAccepted} onChange={(event) => setSocialTermsAccepted(event.target.checked)} className="mt-1 h-4 w-4 accent-violet-600" />
+              <span>I agree to the <a href="/terms" target="_blank" rel="noreferrer" className="font-medium text-violet-300 underline">Terms and Conditions</a>.</span>
+            </label>
+            <label className="flex items-start gap-3 text-xs leading-5 text-gray-300">
+              <input type="checkbox" checked={socialPrivacyAccepted} onChange={(event) => setSocialPrivacyAccepted(event.target.checked)} className="mt-1 h-4 w-4 accent-violet-600" />
+              <span>I have read the <a href="/privacy" target="_blank" rel="noreferrer" className="font-medium text-violet-300 underline">Privacy Policy</a>.</span>
+            </label>
+          </div>
           {error && <motion.p initial={{ opacity: 0, y: -5 }} animate={{ opacity: 1, y: 0 }} className="rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-3 text-xs text-red-300">{error}</motion.p>}
-          <button type="button" disabled={!selectedSocialRole || roleLoading} onClick={async () => {
+          <button type="button" disabled={!selectedSocialRole || !socialTermsAccepted || !socialPrivacyAccepted || roleLoading} onClick={async () => {
                 setError("");
                 try {
                     setRoleLoading(true);
-                    await onCompleteSocialRegistration(selectedSocialRole);
+                    await onCompleteSocialRegistration(selectedSocialRole, {
+                        termsAccepted: true,
+                        privacyAccepted: true,
+                        policyVersion: "2026-12-14",
+                    });
                     setOtp("");
                     setCountdown(60);
                 }

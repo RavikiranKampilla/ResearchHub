@@ -10,7 +10,8 @@ const {
     removeProfileAvatar,
     addPublication,
     deletePublication,
-    changePassword
+    changePassword,
+    deleteAccount
 } = require("../controllers/authController");
 const {
     registerUser,
@@ -56,6 +57,7 @@ router.delete("/profile/avatar", protect, removeProfileAvatar);
 router.get("/me", protect, getMe);
 router.put("/change-password", protect, changePassword);
 router.put("/profile", protect, updateProfile);
+router.delete("/account", protect, deleteAccount);
 
 // Publication management
 router.post("/profile/publications", protect, addPublication);

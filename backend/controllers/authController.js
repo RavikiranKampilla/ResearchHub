@@ -8,6 +8,13 @@ const { pipeline } = require("stream/promises");
 const { getGridFS } = require("../config/gridfs");
 const { getAuth } = require("firebase-admin/auth");
 require("../config/firebaseAdmin");
+const Project = require("../models/Project");
+const Task = require("../models/Task");
+const Discussion = require("../models/Discussion");
+const Message = require("../models/Message");
+const Notification = require("../models/Notification");
+const Invitation = require("../models/Invitation");
+const ActivityLog = require("../models/ActivityLog");
 
 // Email OTP helpers
 const OTP_EXPIRY_MS = 5 * 60 * 1000;
@@ -789,6 +796,109 @@ const removeProfileAvatar = async (req, res) => {
 };
 
 
+const deleteAccount = async (req, res) => {
+    try {
+        const { idToken, password } = req.body;
+        if (typeof idToken !== "string" || !idToken) {
+            return res.status(400).json({ message: "Recent account re-authentication is required." });
+        }
+
+        const user = await User.findById(req.user.id).select("+password +firebaseUid");
+        if (!user) return res.status(404).json({ message: "User not found." });
+
+        let decoded;
+        try {
+            decoded = await getAuth().verifyIdToken(idToken, true);
+        } catch {
+            return res.status(401).json({ message: "Please re-authenticate before deleting your account." });
+        }
+
+        const authTime = Number(decoded.auth_time) * 1000;
+        if (!Number.isFinite(authTime) || Date.now() - authTime > 5 * 60 * 1000) {
+            return res.status(401).json({ message: "Please re-authenticate again before deleting your account." });
+        }
+        if (!user.firebaseUid || decoded.uid !== user.firebaseUid) {
+            return res.status(401).json({ message: "The authenticated account does not match this user." });
+        }
+
+        if (decoded.firebase?.sign_in_provider === "password") {
+            if (!password || !user.password || !(await bcrypt.compare(password, user.password))) {
+                return res.status(401).json({ message: "Your current password is incorrect." });
+            }
+        }
+
+        const ownedSharedProjects = await Project.find({
+            owner: user._id,
+            "members.0": { $exists: true }
+        }).select("_id");
+        if (ownedSharedProjects.length > 0) {
+            return res.status(409).json({
+                message: "Transfer ownership of your shared projects or remove other members before deleting your account."
+            });
+        }
+
+        const ownedProjects = await Project.find({ owner: user._id }).select("_id");
+        const ownedProjectIds = ownedProjects.map((project) => project._id);
+
+        await Project.updateMany(
+            { "members.user": user._id },
+            { $pull: { members: { user: user._id } } }
+        );
+        await Project.deleteMany({ owner: user._id });
+
+        await Task.deleteMany({
+            $or: [
+                { project: { $in: ownedProjectIds } },
+                { createdBy: user._id }
+            ]
+        });
+        await Task.updateMany(
+            { $or: [{ assignedTo: user._id }, { "comments.author": user._id }] },
+            {
+                $pull: {
+                    assignedTo: user._id,
+                    comments: { author: user._id }
+                }
+            }
+        );
+        await Discussion.deleteMany({
+            $or: [
+                { project: { $in: ownedProjectIds } },
+                { author: user._id }
+            ]
+        });
+        await Message.deleteMany({ $or: [{ sender: user._id }, { receiver: user._id }] });
+        await Notification.deleteMany({ $or: [{ recipient: user._id }, { sender: user._id }] });
+        await Invitation.deleteMany({ $or: [{ invitedBy: user._id }, { email: user.email }] });
+        await ActivityLog.deleteMany({ actor: user._id });
+
+        const bucket = getGridFS();
+        if (ownedProjectIds.length > 0) {
+            const ownedFiles = await bucket.find({ "metadata.projectId": { $in: ownedProjectIds } }).toArray();
+            for (const file of ownedFiles) {
+                await bucket.delete(file._id).catch(() => {});
+            }
+        }
+        const profileFiles = await bucket.find({
+            "metadata.fileType": "profileAvatar",
+            "metadata.userId": user._id
+        }).toArray();
+        for (const file of profileFiles) {
+            await bucket.delete(file._id).catch(() => {});
+        }
+
+        await getAuth().deleteUser(user.firebaseUid);
+        await User.deleteOne({ _id: user._id });
+
+        return res.json({ message: "Account deleted successfully." });
+    } catch (error) {
+        console.error("Account deletion failed:", error.message);
+        return res.status(error.statusCode || 500).json({
+            message: error.statusCode ? error.message : "Unable to delete your account."
+        });
+    }
+};
+
 // Change password for the authenticated user.
 const changePassword = async (req, res) => {
     try {
@@ -854,5 +964,6 @@ module.exports = {
     removeProfileAvatar,
     addPublication,
     deletePublication,
-    changePassword
+    changePassword,
+    deleteAccount
 };

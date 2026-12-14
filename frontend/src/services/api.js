@@ -1,7 +1,10 @@
 const API_BASE_URL = (import.meta.env.VITE_API_URL || "http://localhost:5000/api").replace(/\/$/, "");
 const TOKEN_KEY = "researchhub_token";
 const getToken = () => sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY);
-const saveToken = (token) => sessionStorage.setItem(TOKEN_KEY, token);
+const saveToken = (token) => {
+    sessionStorage.setItem(TOKEN_KEY, token);
+    localStorage.setItem(TOKEN_KEY, token);
+};
 const clearToken = () => {
     sessionStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(TOKEN_KEY);
@@ -27,6 +30,7 @@ export async function apiRequest(endpoint, options = {}) {
         const message = typeof data === "string" ? data : data?.message || "Something went wrong. Please try again.";
         const error = new Error(String(message));
         error.status = response.status;
+        if (response.status === 401) window.dispatchEvent(new CustomEvent("researchhub:unauthorized", { detail: message }));
         throw error;
     }
     return data;
@@ -126,6 +130,10 @@ export const authAPI = {
         if (response?.token) saveToken(response.token);
         return response;
     },
+    deleteAccount: (idToken, password) => apiRequest("/auth/account", {
+        method: "DELETE",
+        body: JSON.stringify({ idToken, password }),
+    }),
     changePassword: (data) => apiRequest("/auth/change-password", { method: "PUT", body: JSON.stringify(data) }),
 };
 export const adminAPI = {

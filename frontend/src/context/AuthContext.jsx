@@ -48,6 +48,13 @@ export function AuthProvider({ children }) {
   const [pendingChallengeToken, setPendingChallengeToken] = useState(null);
   const [pendingSocialAuth, setPendingSocialAuth] = useState(null);
 
+  const clearLoginState = () => {
+    setPendingLoginEmail(null);
+    setPendingLoginProvider(null);
+    setPendingEmailVerification(false);
+    setPendingChallengeToken(null);
+  };
+
   useEffect(() => {
     let active = true;
     const storedToken = sessionStorage.getItem("researchhub_token")
@@ -76,12 +83,47 @@ export function AuthProvider({ children }) {
     return () => { active = false; };
   }, []);
 
-  const clearLoginState = () => {
-    setPendingLoginEmail(null);
-    setPendingLoginProvider(null);
-    setPendingEmailVerification(false);
-    setPendingChallengeToken(null);
-  };
+  useEffect(() => {
+    const expireSession = (message = "") => {
+      authAPI.logout();
+      setUser(null);
+      clearLoginState();
+      setSessionError(message || "Your session has expired. Please sign in again.");
+    };
+
+    const handleUnauthorized = (event) => expireSession(
+      typeof event.detail === "string" && event.detail
+        ? event.detail
+        : "Your session has expired. Please sign in again.",
+    );
+
+    const handleStorage = (event) => {
+      if (event.key === "researchhub_token" && !event.newValue) expireSession("");
+    };
+
+    const storedToken = sessionStorage.getItem("researchhub_token") || localStorage.getItem("researchhub_token");
+    let expiryTimer;
+    if (storedToken) {
+      try {
+        const payload = JSON.parse(atob(storedToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+        if (payload.exp) {
+          const remaining = payload.exp * 1000 - Date.now();
+          if (remaining <= 0) expireSession();
+          else expiryTimer = window.setTimeout(() => expireSession(), remaining);
+        }
+      } catch {
+        expireSession("Your saved session is invalid. Please sign in again.");
+      }
+    }
+
+    window.addEventListener("researchhub:unauthorized", handleUnauthorized);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      if (expiryTimer) window.clearTimeout(expiryTimer);
+      window.removeEventListener("researchhub:unauthorized", handleUnauthorized);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, []);
 
   const finishFirebaseLogin = async (firebaseUser, provider, githubAccessToken, role) => {
     const response = await authAPI.firebaseLogin({
@@ -188,12 +230,13 @@ export function AuthProvider({ children }) {
       const { user: firebaseUser, githubAccessToken } = await signInWithGitHub();
       await finishFirebaseLogin(firebaseUser, "github", githubAccessToken);
     },
-    completeSocialRegistration: async (role) => {
+    completeSocialRegistration: async (role, consent) => {
       if (!pendingSocialAuth) throw new Error("Your social sign-up has expired. Please start again.");
       const response = await authAPI.firebaseLogin({
         idToken: pendingSocialAuth.idToken,
         githubAccessToken: pendingSocialAuth.githubAccessToken,
         role,
+        ...(consent || {}),
       });
       if (response.requiresOtp) {
         setPendingSocialAuth(null);
@@ -266,6 +309,9 @@ export function AuthProvider({ children }) {
         email: data.email.trim(),
         institution: data.institution.trim(),
         role: data.role,
+        termsAccepted: data.termsAccepted,
+        privacyAccepted: data.privacyAccepted,
+        policyVersion: data.policyVersion,
       };
       setPendingRegistrationData(registrationData);
       setPendingRegistrationEmail(credential.user.email);

@@ -63,6 +63,12 @@ const userSchema = new mongoose.Schema(
         tokenVersion: { type: Number, default: 0, select: false },
 
         isEmailVerified: { type: Boolean, default: false },
+        legalConsent: {
+            termsAccepted: { type: Boolean, default: false },
+            privacyAccepted: { type: Boolean, default: false },
+            policyVersion: { type: String, default: "" },
+            acceptedAt: { type: Date }
+        },
         isActive: { type: Boolean, default: true }
     },
     { timestamps: true }
