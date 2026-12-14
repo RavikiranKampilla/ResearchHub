@@ -282,7 +282,7 @@ The backend includes models for:
 
 Uploaded research files are handled through Multer and stored using MongoDB GridFS.
 
-## Security and Configuration
+##  Security and Configuration
 
 - Keep environment variables and credentials in local `.env` files.
 - Never commit MongoDB credentials, JWT secrets, API keys, SMTP passwords or Firebase service account files.
