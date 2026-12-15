@@ -580,19 +580,37 @@ export const activityAPI = {
     }
 };
 
+// Convert backend project statuses to frontend display values.
+const statusToFrontend = {
+    planning: "Planning",
+    active: "In Progress",
+    completed: "Completed",
+    onHold: "On Hold"
+};
+
+// Convert frontend project statuses to backend enum values.
+const statusToBackend = {
+    Planning: "planning",
+    "In Progress": "active",
+    Completed: "completed",
+    "On Hold": "onHold"
+};
+
 const normalizeProject = (project) => ({
     ...project,
     id: idOf(project),
     name: project?.title || project?.name || "Untitled Project",
     title: project?.title || project?.name || "Untitled Project",
     category: project?.researchDomain || project?.category || "Research",
-    researchDomain: project?.researchDomain || project?.category || "Research"
+    researchDomain: project?.researchDomain || project?.category || "Research",
+    status: statusToFrontend[project?.status] || project?.status || "Planning"
 });
 
 const projectPayload = (project) => ({
     ...project,
     title: project.title || project.name,
-    researchDomain: project.researchDomain || project.category
+    researchDomain: project.researchDomain || project.category,
+    status: statusToBackend[project.status] || project.status
 });
 
 export const projectAPI = {

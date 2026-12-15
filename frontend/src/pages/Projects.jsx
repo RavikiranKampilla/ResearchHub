@@ -106,9 +106,12 @@ function Projects({ onNavigate, openCreateProject = false, onCreateProjectHandle
                 };
                 const updated = await projectAPI.update(editingProject.id || "", updatedData);
                 const updatedProject = {
-                    ...updated,
-                    owner: updated.owner || editingProject.owner,
-                };
+    ...updated,
+    owner:
+        updated.owner && typeof updated.owner === "object"
+            ? updated.owner
+            : editingProject.owner,
+};
                 setProjects((previous) => previous.map((project) => project.id === updatedProject.id ? updatedProject : project));
                 if (selectedProject?.id === updatedProject.id) {
                     setSelectedProject(updatedProject);
